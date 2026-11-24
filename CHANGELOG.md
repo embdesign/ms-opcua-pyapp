@@ -10,6 +10,18 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **CI gate and a typing gate.** `.github/workflows/ci.yml` now runs on every push to `main`/`devel` and every
+  pull request: `ruff` plus `uv run mypy` in one job, the unit suite on Python 3.11, 3.12 and 3.13, the **full**
+  suite on Linux (headless GUI and the in-process demo servers) and the unit suite on Windows. The Qt runtime
+  libraries for the headless GUI runner moved into the reusable
+  `.github/actions/install-qt-runtime` action, which `package.yml`/`release.yml` use as well.
+  `mypy` is a dev dependency and `[tool.mypy]` pins the covered set to the modules that import neither asyncua
+  nor Qt (`models/`, `exporters/`, `compare`, `reporting`, `trend`, `defaults`, `formatting`, `config`,
+  `project`, `operator_text`, `sequence_document`, `certificate_creation`, `errors`, `logging_setup`), so the
+  gate needs no stubs and stays meaningful. Four latent type findings were fixed to get there (a reused loop
+  variable in `TestRun.summary_text`, a reused name in the comparison HTML, a too-narrow
+  `AddressSpace.namespace_uri`, and un-narrowed JSON mappings in the snapshot loader); no runtime behaviour
+  changed. Run it locally with `uv run mypy`.
 - **Alarm summary and stored events.** The Events tab now reads a source's stored events with one bounded
   `ReadEventDetails` (`Event history ▸ Read stored events`, rows marked *stored*) and fills an **Alarm summary**
   table by reading each seen condition object's own `AckedState`, `ConfirmedState`, `EnabledState` and `Retain`

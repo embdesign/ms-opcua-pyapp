@@ -25,6 +25,7 @@ uv run pytest -q                           # full suite, 900 passed (≈8–15 m
 uv run pytest -n auto --dist loadscope     # same suite in parallel (module-scoped qapp stays on one worker)
 uv run pytest tests/unit -q                # fast subset, 661 passed, ~8 s
 uvx ruff check src tests scripts           # clean; config lives in pyproject.toml
+uv run mypy                                # typing gate for the pure modules ([tool.mypy] in pyproject)
 uv run opcua-explorer                      # launch the GUI
 uv run opcua-export --help                 # headless NodeSet2 export (Qt-free)
 uv run opcua-compare --help                # headless comparison of two servers (Qt-free, read-only)
@@ -37,7 +38,16 @@ uv run opcua-write --help                  # headless guarded single write (Qt-f
 uv run opcua-check --help                  # headless functional checks + Reports tab suite (Qt-free)
 uv run opcua-status --help                 # headless ServerStatus/diagnostics read (Qt-free, read-only)
 uv run opcua-nodes --help                  # headless single-node create/delete/attribute write (needs --confirm)
-uv run opcua-directory --help              # headless FindServers directory lookup (Qt-free, no session)uv run opcua-certificate --help           # headless client certificate / CSR creation (Qt-free, local files)uv run opcua-run-sequence --help           # headless run of a sequence document (Qt-free)
+uv run opcua-directory --help              # headless FindServers directory lookup (Qt-free, no session)
+uv run opcua-certificate --help            # headless client certificate / CSR creation (Qt-free, local files)
+uv run opcua-run-sequence --help           # headless run of a sequence document (Qt-free)
+```
+
+`.github/workflows/ci.yml` runs the gates on every push to `main`/`devel` and every pull request: ruff and
+`uv run mypy` in one job, the unit suite on Python 3.11–3.13, the **full** suite on Linux (headless GUI +
+real demo servers) and the unit suite on Windows. `package.yml`/`release.yml` only build and smoke-test the
+bundles. Keep the typing gate limited to the modules that import neither asyncua nor Qt; widening `[tool.mypy]`
+is a deliberate change, not a cleanup.
 uv run opcua-demo-server                   # demo server on a free/selected port
 uv run python scripts/generate_example_exports.py
 uv run python scripts/generate_example_report.py

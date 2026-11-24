@@ -71,9 +71,13 @@ uv sync
 uv run pytest -q                  # 900 passed, ~8–15 min
 uv run pytest tests/unit -q       # 661 passed, ~8 s
 uvx ruff check src tests scripts  # clean
+uv run mypy                       # clean; typing gate for the Qt/asyncua-free modules
 uv run opcua-explorer             # launch the GUI
 uv run opcua-export --help        # headless NodeSet2 export
 ```
+
+All of these run in CI (`.github/workflows/ci.yml`): lint + typing, the unit suite on Python 3.11/3.12/3.13,
+the full suite on Linux and the unit suite on Windows.
 
 Integration tests start in-process demo servers on free loopback ports; GUI tests run headless
 (`QT_QPA_PLATFORM=offscreen`). Windows paths are not executable on this Linux host.

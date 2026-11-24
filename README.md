@@ -809,8 +809,14 @@ StatusCodes and the restore outcome, so a change can always be traced afterwards
 uv sync
 uv run pytest -q                          # unit + integration (starts a local demo server)
 uv run pytest -n auto --dist loadscope    # parallel run (qapp is module-scoped)
-uv run pytest tests/unit -q               # fast, no network (625 tests, ~8 s)
+uv run pytest tests/unit -q               # fast, no network (661 tests, ~9 s)
+uvx ruff check src tests scripts          # lint gate
+uv run mypy                               # typing gate for the Qt/asyncua-free modules
 ```
+
+CI (`.github/workflows/ci.yml`) runs the lint and typing gates, the unit suite on Python 3.11, 3.12 and 3.13,
+the full suite on Linux and the unit suite on Windows on every push and pull request; `package.yml` only
+builds and smoke-tests the bundles.
 
 * **Unit**: value serialization/flagging, certificate summaries and endpoint selection (no downgrade),
   trust store + settings (no secrets on disk), log redaction, JSON/CSV document shape, NodeId parsing,

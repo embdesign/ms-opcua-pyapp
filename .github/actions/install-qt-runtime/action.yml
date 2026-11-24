@@ -1,0 +1,26 @@
+name: Install the Qt runtime libraries
+description: >-
+  Install the system libraries a headless Qt (offscreen) process links against on
+  a Linux runner. No-op on other platforms.
+
+  The GUI bundle is built *without* the system GL/EGL stack on purpose (GLVND
+  picks the vendor driver at run time), but GitHub's server images do not ship
+  it, so anything that imports PySide6 needs it installed separately. Qt6Gui
+  links libEGL.so.1 and libGL.so.1 directly - even offscreen.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the Linux Qt runtime libraries
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          libegl1 libgl1 libglib2.0-0 libfontconfig1 libfreetype6 libdbus-1-3 \
+          libx11-6 libx11-xcb1 libxcb1 libxcb-cursor0 libxcb-icccm4 \
+          libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+          libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon0 \
+          libxkbcommon-x11-0 libxi6 libxrender1 libsm6 libice6 \
+          fonts-dejavu-core

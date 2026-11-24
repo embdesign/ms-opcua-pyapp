@@ -500,11 +500,14 @@ def render_comparison_html(result: ComparisonResult) -> str:
         )
 
     for kind, title in _BUCKETS:
-        items = [item for item in result.differences if item.kind == kind]
-        if not items:
+        bucket_items = [item for item in result.differences if item.kind == kind]
+        if not bucket_items:
             continue
         parts.extend(
-            [f"<h2>{escape(title)} ({len(items)})</h2>", f'<div class="card">{_comparison_bucket_table(items)}</div>']
+            [
+                f"<h2>{escape(title)} ({len(bucket_items)})</h2>",
+                f'<div class="card">{_comparison_bucket_table(bucket_items)}</div>',
+            ]
         )
 
     if result.namespace_differences:

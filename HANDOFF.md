@@ -18,7 +18,7 @@ explicit confirmation.
 Completion criteria:
 
 1. Every capability claimed in `README.md` / `PLAN.md` exists in `src/opcua_explorer/` and is covered by a test.
-2. `uv run pytest -q` and `uvx ruff check src tests scripts` are green.
+2. `uv run pytest -q`, `uvx ruff check src tests scripts` and `uv run mypy` are green (CI runs all three).
 3. Persisted formats (project file, report JSON, CSV columns, NodeSet2) stay versioned and change only with a
    deliberate version bump.
 4. `README.md`, `PLAN.md`, `docs/architecture.md` and `AGENTS.md` agree with the code.
@@ -229,6 +229,8 @@ Latest run: 2026-11-22 (release 0.1.2), Python 3.11.2, Linux, PySide6 6.11.3.
 | Unit tests | `uv run pytest tests/unit -q` | **661 passed** |
 | Full suite | `uv run pytest -q` | **900 passed** (≈8 min on an idle host; up to ~15 min on a loaded one) |
 | Lint | `uvx ruff check src tests scripts` | **All checks passed** |
+| Types | `uv run mypy` | **no issues in 30 files** (Qt/asyncua-free modules only, see `[tool.mypy]`) |
+| CI | `.github/workflows/ci.yml` | lint+types, unit on Python 3.11–3.13, full suite on Linux, unit on Windows |
 | Repository hygiene | `git check-ignore -v` on secret/artefact paths | ignored: `.env`, `.env.local`, `*.pem`, `*.der`, `*.key`, `*.p12`, `*.log`, `*.pcap`, `dist/`, `build/`, `*.egg-info/`, `.mypy_cache/`, `htmlcov/`, `.coverage`, `.cache/`, `.vscode/settings.json`; trackable: `examples/*.json`, `uv.lock`, `.vscode/extensions.json` |
 | Debug leftovers | `grep -rn -E "TODO\|FIXME\|XXX\|HACK\|breakpoint\(" src tests scripts` | no matches; `print()` in `src/` is only user-facing output (`cli.py`, `cli_compare.py`, `cli_sequence.py`) and the demo-server banner |
 | Broad handlers | `grep -rn "except Exception" src \| wc -l` | 128 — deliberate boundaries, see *Known issues* |

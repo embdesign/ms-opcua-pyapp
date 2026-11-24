@@ -24,7 +24,7 @@ import json
 import os
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ..errors import ExportError
 from ..formatting import flatten_for_csv
@@ -166,17 +166,19 @@ def write_observation_log(
     if kind == "monitor":
         if not all(isinstance(payload, MonitorNotification) for payload in payloads):
             raise ExportError("The monitor log can only contain monitor notifications.")
+        monitor_payloads = cast("Sequence[MonitorNotification]", payloads)
         document: dict[str, Any] = monitor_log_document(
-            list(payloads), endpoint_url=endpoint_url, exported_at=exported_at
+            list(monitor_payloads), endpoint_url=endpoint_url, exported_at=exported_at
         )
-        csv_text = monitor_log_csv(list(payloads))
+        csv_text = monitor_log_csv(monitor_payloads)
     elif kind == "events":
         if not all(isinstance(payload, EventNotification) for payload in payloads):
             raise ExportError("The event log can only contain event notifications.")
+        event_payloads = cast("Sequence[EventNotification]", payloads)
         document = event_log_document(
-            list(payloads), endpoint_url=endpoint_url, exported_at=exported_at
+            list(event_payloads), endpoint_url=endpoint_url, exported_at=exported_at
         )
-        csv_text = event_log_csv(list(payloads))
+        csv_text = event_log_csv(event_payloads)
     else:
         raise ExportError(f"{kind!r} is not a log this exporter writes.")
 

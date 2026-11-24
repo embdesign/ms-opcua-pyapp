@@ -368,7 +368,14 @@ class AddressSpace:
             return None
         return max(0.0, (self.finished_at - self.started_at).total_seconds())
 
-    def namespace_uri(self, index: int) -> str | None:
+    def namespace_uri(self, index: int | None) -> str | None:
+        """The URI of ``index``, or ``None`` when the index is unknown.
+
+        ``None`` is accepted because :func:`compare.qualified_key` receives a
+        namespace index that may be missing (an unparsable NodeId).
+        """
+        if index is None:
+            return None
         for entry in self.namespaces:
             if entry.index == index:
                 return entry.uri

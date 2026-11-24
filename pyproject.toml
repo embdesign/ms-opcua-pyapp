@@ -43,6 +43,8 @@ dev = [
     # Module-scoped `qapp` and free-port demo servers make loadscope safe.
     "pytest-xdist>=3.6",
     "lxml>=5.0",
+    # Typing gate over the Qt/asyncua-free modules (`uv run mypy`), see [tool.mypy].
+    "mypy==2.4.1",
 ]
 
 [project.scripts]
@@ -102,3 +104,28 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 ignore = ["E501"]
+
+# The typing gate (`uv run mypy`) covers the modules that import neither asyncua
+# nor Qt, so they stay testable and typable without either dependency. The rest
+# of the package is guarded by tests and the layering rules instead.
+[tool.mypy]
+python_version = "3.11"
+files = [
+    "src/opcua_explorer/models",
+    "src/opcua_explorer/exporters",
+    "src/opcua_explorer/compare.py",
+    "src/opcua_explorer/reporting.py",
+    "src/opcua_explorer/trend.py",
+    "src/opcua_explorer/defaults.py",
+    "src/opcua_explorer/formatting.py",
+    "src/opcua_explorer/config.py",
+    "src/opcua_explorer/project.py",
+    "src/opcua_explorer/operator_text.py",
+    "src/opcua_explorer/sequence_document.py",
+    "src/opcua_explorer/certificate_creation.py",
+    "src/opcua_explorer/errors.py",
+    "src/opcua_explorer/logging_setup.py",
+]
+check_untyped_defs = true
+ignore_missing_imports = true
+warn_unused_ignores = true
