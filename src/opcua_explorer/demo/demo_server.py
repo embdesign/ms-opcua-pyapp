@@ -166,6 +166,22 @@ async def build_demo_server(
 
     temperature = await line1.add_variable(node_id("Temperature"), qname("Temperature"), 21.5)
     await temperature.set_writable()
+    # Engineering metadata lives in properties of the variable, not in an attribute:
+    # a BrowseName in namespace 0, as Part 8 defines it for an analog item.
+    await temperature.add_property(
+        ua.NodeId("Temperature.EngineeringUnits", index),
+        ua.QualifiedName("EngineeringUnits", 0),
+        ua.EUInformation(UnitId=4408652, DisplayName=ua.LocalizedText("°C")),
+        varianttype=ua.VariantType.ExtensionObject,
+        datatype=ua.ObjectIds.EUInformation,
+    )
+    await temperature.add_property(
+        ua.NodeId("Temperature.EURange", index),
+        ua.QualifiedName("EURange", 0),
+        ua.Range(Low=-40.0, High=120.0),
+        varianttype=ua.VariantType.ExtensionObject,
+        datatype=ua.ObjectIds.Range,
+    )
     pressure = await line1.add_variable(node_id("Pressure"), qname("Pressure"), 1013.25)
     await pressure.set_writable()
     recipe = await line1.add_variable(node_id("Recipe"), qname("Recipe"), "Line-1 standard")

@@ -137,7 +137,7 @@ from .sequences import (
     SequenceStepResult,
 )
 from .server_status import ServerStatusSnapshot
-from .values import TIMESTAMPS_TO_RETURN, ValueReadOptions, ValueReadResult
+from .values import TIMESTAMPS_TO_RETURN, EngineeringContext, ValueReadOptions, ValueReadResult
 from .writes import (
     AUTHORITY_OPERATOR_DIALOG,
     AUTHORITY_SEQUENCE_DOCUMENT,
@@ -184,6 +184,7 @@ __all__ = [
     "EVENT_FIELD_CHAR_LIMIT",
     "Edge",
     "EndpointInfo",
+    "EngineeringContext",
     "EventConfig",
     "EventHistoryConfig",
     "EventHistoryResult",

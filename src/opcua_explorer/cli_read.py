@@ -52,6 +52,9 @@ ATTRIBUTES = (
     "AccessLevel",
     "UserAccessLevel",
     "TypeDefinition",
+    # Properties of the node itself, read with the details (see opcua/engineering.py).
+    "EngineeringUnits",
+    "EURange",
 )
 
 FORMAT = "opcua-read"

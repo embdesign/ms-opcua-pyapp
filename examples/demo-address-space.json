@@ -5,7 +5,7 @@
     "name": "opcua-explorer",
     "version": "0.1.2"
   },
-  "generated_at_utc": "2026-11-22T11:15:35.315Z",
+  "generated_at_utc": "2026-11-24T09:42:48.337Z",
   "source": {
     "endpoint_url": "opc.tcp://127.0.0.1:4840",
     "connection": {
@@ -41,7 +41,7 @@
           "uri": "urn:opcua-explorer:demo:extra"
         }
       ],
-      "connected_at_utc": "2026-11-22T11:15:34.817Z"
+      "connected_at_utc": "2026-11-24T09:42:48.066Z"
     },
     "download_roots": [
       "i=85"
@@ -85,8 +85,8 @@
   ],
   "summary": {
     "nodes": 300,
-    "references": 762,
-    "references_to_nodes_outside_snapshot": 459,
+    "references": 764,
+    "references_to_nodes_outside_snapshot": 461,
     "namespaces_recorded": 4,
     "node_classes": {
       "Method": 40,
@@ -101,9 +101,9 @@
     "inaccessible_nodes": 0,
     "unsupported_value_encodings": 0,
     "errors": 0,
-    "duration_seconds": 0.495,
-    "started_at_utc": "2026-11-22T11:15:34.817Z",
-    "finished_at_utc": "2026-11-22T11:15:35.313Z"
+    "duration_seconds": 0.27,
+    "started_at_utc": "2026-11-24T09:42:48.066Z",
+    "finished_at_utc": "2026-11-24T09:42:48.336Z"
   },
   "nodes": {
     "i=11192": {
@@ -13311,6 +13311,20 @@
       "target": "i=63",
       "reference_type": "i=40",
       "reference_type_name": "HasTypeDefinition",
+      "target_included": false
+    },
+    {
+      "source": "ns=2;s=Temperature",
+      "target": "ns=2;s=Temperature.EURange",
+      "reference_type": "i=46",
+      "reference_type_name": "HasProperty",
+      "target_included": false
+    },
+    {
+      "source": "ns=2;s=Temperature",
+      "target": "ns=2;s=Temperature.EngineeringUnits",
+      "reference_type": "i=46",
+      "reference_type_name": "HasProperty",
       "target_included": false
     },
     {

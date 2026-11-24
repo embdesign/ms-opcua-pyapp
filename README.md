@@ -20,7 +20,7 @@ Windows and Linux, no Docker.
 > connection profiles and versioned project files, a headless comparison of two address spaces
 > (`opcua-compare`, also available as a Compare tab and usable with saved JSON exports), and operator-written
 > control sequences with a gate, dry run and run timeline (Sequences tab and `opcua-run-sequence`). The automated
-> suite has 900 tests (661 unit + 239 integration). See
+> suite has 925 tests (680 unit + 245 integration). See
 > [Limitations](#10-limitations) for what is deliberately *not* claimed, [PLAN.md](PLAN.md) for the
 > delivered scope and [HANDOFF.md](HANDOFF.md) for maintenance guidance.
 
@@ -41,7 +41,7 @@ session's client.
 |---|---|
 | **Connection** | Enter an endpoint URL, **Find servers…** in a directory (FindServers on an LDS/GDS or any server, with an optional application-URI filter) and take an advertised URL, discover the server's advertised endpoints, choose policy + message security mode, authenticate anonymously / username-password / certificate, configure client certificate & key — or **create** one locally (**Create certificate…**: a self-signed certificate or a signing request, with this application URI as subjectAltName) and let **Connect** check the selected pair locally first (expired/not-yet-valid, missing application URI, key that does not belong) — configure timeouts, keep reconnecting when the link drops (on by default), connect/disconnect, read diagnostics; the last ten successfully used endpoints are offered in a picker that only fills the URL field |
 | **Server** | **ServerStatus** and **ServerDiagnostics**: state, current/start time, uptime, shutdown fields, the diagnostics-summary counters, ServerCapabilities limits this client depends on, and this session's live-monitor items (client view); one batched Read per **Refresh**, no write and no method call |
-| **Address space** | Lazy tree from Root/Objects or any NodeId with a **browse filter** (reference type, `Forward`/`Inverse`/`Both`, include subtypes, `NodeClassMask`), attributes panel with every standard attribute of the selected NodeClass (including **EventNotifier**, WriteMask/UserWriteMask, Historizing, MinimumSamplingInterval, IsAbstract/Symmetric/InverseName, DataTypeDefinition) and decoded bit-field names, references panel with direction, explicit value read with **IndexRange**, **MaxAge** and **TimestampsToReturn**, copy NodeId, a local **filter over the loaded rows** (hides rows of the browsed branches only, never browses), search inside a downloaded snapshot; rows of nodes in this session's live monitor are marked with **●** while the subscription runs and **○** when added but not subscribed (bold, session-local) |
+| **Address space** | Lazy tree from Root/Objects or any NodeId with a **browse filter** (reference type, `Forward`/`Inverse`/`Both`, include subtypes, `NodeClassMask`), attributes panel with every standard attribute of the selected NodeClass (including **EventNotifier**, WriteMask/UserWriteMask, Historizing, MinimumSamplingInterval, IsAbstract/Symmetric/InverseName, DataTypeDefinition) and decoded bit-field names, references panel with direction, explicit value read with **IndexRange**, **MaxAge** and **TimestampsToReturn**, the variable's own **EngineeringUnits** and **EURange** properties (units and value range, read on selection), copy NodeId, a local **filter over the loaded rows** (hides rows of the browsed branches only, never browses), search inside a downloaded snapshot; rows of nodes in this session's live monitor are marked with **●** while the subscription runs and **○** when added but not subscribed (bold, session-local) |
 | **Live monitor** | One data-change subscription on NodeIds you add explicitly (also via **Monitor node** in the Address space tab); per-node table with the **latest value updated in place** (value, StatusCode, source timestamp, notification count) plus an append-only notification log and a **trend chart of the selected node** (the numbers it received, on the client's receive-time axis — non-numeric values are counted, the buffer follows *Keep rows* and says how many older points are not drawn); optional **DataChangeFilter** (trigger `Status`/`StatusValue`/`StatusValueTimestamp`, absolute or percent deadband), pause/clear, add/remove monitored items while running, configurable publishing/sampling intervals with **Apply intervals** on the live subscription, server-side **Reporting/Sampling/Disabled** monitoring mode, bounded row retention, and **Export log…** (the rows the table holds, as a versioned JSON document or CSV — no second read) |
 | **Events** | One event subscription on the source nodes you add explicitly (the Server object by default, any node with an `EventNotifier`, also via **Use browser selection**); fields come from the server's event type (`BaseEventType` or a custom type you name); bounded event log with received time, source, event type, severity and message, a per-field detail view for the selected event, server-side filtering (extra EventType fields and a minimum severity), add/remove sources while running, and a clear rejection report per source; condition events from a `ConditionType` subscription can be sent to the condition's own methods — **Acknowledge…**, **Confirm…**, **Enable…**, **Disable…** and **Add comment…** — each one operator-confirmed method call on that event's EventId, sent once and never retried; **Refresh conditions** sends one `ConditionRefresh` call on the running subscription and reports whether the server's `RefreshStart`/`RefreshEnd` events arrived; **Event history ▸ Read stored events** performs one bounded `ReadEventDetails` on one source and marks those rows as *stored*; **Read states** fills the **Alarm summary** table by reading each seen condition object's own `AckedState`, `ConfirmedState`, `EnabledState` and `Retain` on demand (nothing inferred from an event, missing states shown as not exposed); **Export log…** writes the event rows the table holds as a versioned JSON document or CSV |
 | **History** | **HistoryRead** of one variable (also via **Use browser selection**): optional From/To range, a value cap, raw values or one aggregate (average/minimum/maximum/count with a processing interval), a table of source/server timestamps, StatusCode and value, and a **trend chart** of the numeric values with a hover readout; continuation points are followed up to a fixed cap and released, results are sorted oldest-first, and a node that does not historize is reported as such instead of as an error. **Update history ▸** sends one confirmed `HistoryUpdate` on the same node — insert or replace `ISO=VALUE` entries, or delete the From/To range — after a type preview and a confirmation, then reads the affected range back and states which requested timestamps are present |
@@ -155,7 +155,10 @@ uv run opcua-explorer
    attributes (NodeId, namespace URI, DataType with resolved name, ValueRank, AccessLevel, …), its references
    with direction, and — on the *Value* sub-tab — an explicit **Read value** with optional **IndexRange** (e.g.
    `1:3`), **MaxAge** (`0` lets the server answer from a cache) and **TimestampsToReturn**
-   (`Source`/`Server`/`Both`/`Neither`). The **References** row above the tree filters a browse by reference type
+   (`Source`/`Server`/`Both`/`Neither`). The variable's own **EngineeringUnits** and **EURange** properties are
+   read with its details and shown as one *Engineering:* line under the value (for `Temperature`:
+   `Engineering: °C · range -40 … 120`); a node that exposes neither shows no line, nothing is inferred, and the
+   same two facts appear as rows in the attributes table. The **References** row above the tree filters a browse by reference type
    (`Organizes`, `HasComponent`, all references), direction and `NodeClassMask`; **Apply filter** reloads the current
    root with it. Rows of nodes in the live monitor
    are shown bold and prefixed with **●** while the subscription runs, or **○** when they are added but not yet
@@ -809,7 +812,7 @@ StatusCodes and the restore outcome, so a change can always be traced afterwards
 uv sync
 uv run pytest -q                          # unit + integration (starts a local demo server)
 uv run pytest -n auto --dist loadscope    # parallel run (qapp is module-scoped)
-uv run pytest tests/unit -q               # fast, no network (661 tests, ~9 s)
+uv run pytest tests/unit -q               # fast, no network (680 tests, ~9 s)
 uvx ruff check src tests scripts          # lint gate
 uv run mypy                               # typing gate for the Qt/asyncua-free modules
 ```
@@ -825,7 +828,9 @@ builds and smoke-tests the bundles.
   the server; matrices, unions and optional-field structures are refused), the raw-history request shape and
   its continuation-point handling (against a fake session), the interactive write result semantics (a failed
   write is never hidden by a restore) and method-signature rows, the NumericRange validation and
-  `IndexRange`/`MaxAge`/`TimestampsToReturn` request shape, the browse-filter request shape (reference type,
+  `IndexRange`/`MaxAge`/`TimestampsToReturn` request shape, the engineering-units/range decoding against a fake
+  session (typed and mapping values, namespace-0 preference, Bad status and wrong-structure reports) with its
+  display text and detail rows, the browse-filter request shape (reference type,
   direction, subtypes, node class), the `AddNodes`/`DeleteNodes` request shape and outcome rules, and the export
   CLI's argument mapping and certificate-approval decisions (no network).
 * **Integration**: against the in-process demo server — discovery (endpoints and the FindServers
@@ -838,7 +843,9 @@ builds and smoke-tests the bundles.
   rejection, not-advertised security rejection, the functional check suite (including the constant-value case
   and the opt-in recovery check), server status/diagnostics, raw history of a historized and a
   non-historized node, an interactive write (with and without restore, refused value, non-variable target),
-  one method call (signature, wrong argument count, output), value reads with and without read options,
+  one method call (signature, wrong argument count, output), value reads with and without read options, the
+  engineering properties of the analog demo variable (units, range, none for other nodes) and the same facts
+  through `opcua-read --attribute EngineeringUnits|EURange`,
   metadata writes (refused by the demo server, accepted by an admin-role server), filtered browses
   (reference type, node class, direction), node management (refused by the demo server, an admin server creating
   and deleting an `Object` and a `Variable` with its value)
@@ -855,7 +862,8 @@ builds and smoke-tests the bundles.
   JSON export; Sequences tab load, dry run and run; History tab reads a historized node and reports a
   non-historized one; the Find servers dialog lists the demo server and fills the endpoint field; the Write & call
   page declines and accepts a write, restores the previous value, calls a method, reports a refused attribute
-  write and a refused node creation/deletion; the value panel reads with IndexRange, MaxAge and a timestamp choice;
+  write and a refused node creation/deletion; the value panel reads with IndexRange, MaxAge and a timestamp choice
+  and shows the node's engineering units and range, or nothing when it exposes none;
   the browse filter narrows the tree).
 
 ## 10. Limitations
@@ -969,6 +977,13 @@ The implemented scope is complete; the following are **not** claimed:
   asked for. asyncua's demo server accepts `IndexRange` and `TimestampsToReturn` and returns the whole value with
   both timestamps, which is exactly why the client reports the request instead of pretending it sliced. `MaxAge`
   is a cache hint, not a force-read. There is no locale option: the OPC UA `Read` service has no locale field.
+* **Engineering units and the value range are read, never inferred.** The *Engineering:* line and the
+  `EngineeringUnits`/`EURange` rows come from the node's own properties (one Browse of its `HasProperty`
+  references and one Read of their values, per selection). A node that is not an analog item — or whose
+  properties are absent, unreadable or of another structure — shows no unit and no range, and an unreadable
+  property keeps its StatusCode in the table. The client applies **no unit conversion and no scaling** (a value
+  is never multiplied to fit the range), never synthesises a missing unit or bound, and neither property is part
+  of a download, a JSON/CSV export or a NodeSet2 file.
 * **Metadata writes are limited to `DisplayName` and `Description`.** Those are the only non-Value attributes the
   client writes, each with a confirmation and a read-back compare. Servers normally allow non-Value writes for
   administrators only — asyncua's demo server answers `BadUserAccessDenied` for its `demo` user — so a refusal is

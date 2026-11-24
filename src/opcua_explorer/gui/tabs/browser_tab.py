@@ -41,6 +41,7 @@ from ...models import (
     AddressSpace,
     AttributeResult,
     BrowseOptions,
+    EngineeringContext,
     NodeDetails,
     ValueReadOptions,
     ValueReadResult,
@@ -115,6 +116,8 @@ class BrowserTab(SessionTab):
         self._tree_generation: int = 0
         #: Suffix of the last explicit value read (duration + options).
         self._value_read_note: str = ""
+        #: Engineering units/range of the node whose details were read last.
+        self._engineering: EngineeringContext | None = None
         #: NodeIds in this session's live-monitor list, marked with ●/○ in the tree.
         self._monitored: set[str] = set()
         self._monitor_active = False
@@ -286,6 +289,18 @@ class BrowserTab(SessionTab):
         row.addWidget(self.read_value_btn)
         row.addWidget(self.value_meta, 1)
         value_layout.addLayout(row)
+
+        # Units and range of the selected node, read with its details. Hidden when
+        # the node exposes neither, so nothing is claimed for a plain variable.
+        self.value_engineering = QLabel()
+        self.value_engineering.setObjectName("hintLabel")
+        self.value_engineering.setWordWrap(True)
+        self.value_engineering.setToolTip(
+            "EngineeringUnits and EURange are properties of the node, read on selection. "
+            "The client never infers a unit or a range."
+        )
+        self.value_engineering.hide()
+        value_layout.addWidget(self.value_engineering)
 
         options_row = QHBoxLayout()
         self.index_range_edit = QLineEdit()
@@ -701,7 +716,8 @@ class BrowserTab(SessionTab):
 
         self._fill_attributes(details.attributes)
         self._fill_references(details.references)
-        self._render_value(record.value)
+        self._engineering = details.engineering
+        self._render_value(record.value, details.engineering)
         self._set_status(
             f"{record.node_class} {record.browse_name or record.node_id} · "
             f"{len(details.attributes)} attribute(s), {len(details.references)} reference(s)"
@@ -719,7 +735,10 @@ class BrowserTab(SessionTab):
         self.value_view.clear()
         self.value_meta.setText("No value read.")
         self.value_warning.hide()
+        self.value_engineering.clear()
+        self.value_engineering.hide()
         self._value_read_note = ""
+        self._engineering = None
 
     def _fill_attributes(self, attributes: list[AttributeResult]) -> None:
         table = self.attributes_table
@@ -786,12 +805,21 @@ class BrowserTab(SessionTab):
 
     def _render_value_result(self, result: ValueReadResult) -> None:
         self._value_read_note = f"{result.duration_ms:.0f} ms · {result.options.label()}"
-        self._render_value(result.snapshot)
+        self._render_value(result.snapshot, self._engineering_for(result.node_id))
         if result.snapshot.status != "Good" or result.options.index_range:
             self.value_warning.setText(result.detail)
             self.value_warning.show()
 
-    def _render_value(self, snapshot: ValueSnapshot | None) -> None:
+    def _engineering_for(self, node_id: str) -> EngineeringContext | None:
+        """The units/range cached from the details read, if they belong to ``node_id``."""
+        if self._engineering is None or self._engineering.node_id != node_id:
+            return None
+        return self._engineering
+
+    def _render_value(
+        self, snapshot: ValueSnapshot | None, engineering: EngineeringContext | None = None
+    ) -> None:
+        self._show_engineering(engineering)
         self.value_warning.hide()
         if snapshot is None:
             self.value_view.clear()
@@ -832,6 +860,16 @@ class BrowserTab(SessionTab):
             kinds = ", ".join(sorted({str(item.get("kind")) for item in snapshot.unsupported}))
             self.value_warning.setText(f"Some parts of this value could not be encoded faithfully: {kinds}")
             self.value_warning.show()
+
+    def _show_engineering(self, engineering: EngineeringContext | None) -> None:
+        """Show the units/range line, or hide it when the node exposes neither."""
+        text = engineering.summary_text() if engineering is not None else ""
+        if not text:
+            self.value_engineering.clear()
+            self.value_engineering.hide()
+            return
+        self.value_engineering.setText(f"Engineering: {text}")
+        self.value_engineering.show()
 
     # -- search ------------------------------------------------------------
     def _on_find(self) -> None:

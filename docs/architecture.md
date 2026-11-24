@@ -258,6 +258,25 @@ The Address space *Value* panel reads one attribute with explicit options throug
   options, the duration and a detail line naming what was requested. A server may ignore the slice or return
   fewer timestamps; the panel therefore shows the request next to the value instead of claiming an effect.
 
+### Engineering units and value range
+
+An analog value without its unit and range is not engineering data, but OPC UA carries both as *properties* of
+the Variable, not as attributes. `opcua/engineering.py::read_engineering_context` therefore:
+
+* browses the node's `HasProperty` references **once** (forward, subtypes included) and keeps the instances of
+  `EngineeringUnits` and `EURange` by BrowseName — the namespace-0 instance wins when a device also creates one
+  in its own namespace, because Part 8 defines them in namespace 0;
+* reads their Value attributes in **one** `Read` request (`TimestampsToReturn.Neither`) and decodes the typed
+  `ua.EUInformation` / `ua.Range` values (a mapping with the same field names is accepted as a fallback);
+* returns `models.EngineeringContext`, whose `summary_text()` is the *Engineering:* line the Value panel shows and
+  whose `attribute_rows()` are the `EngineeringUnits`/`EURange` rows of the details table.
+
+`NodeReader.read_node_details` calls it for a Variable only, so `NodeDetails.engineering` and the attribute rows
+are the single source for the GUI and for `opcua-read --attribute EngineeringUnits|EURange`. It never raises for
+a device answer: a Bad StatusCode is kept per property, a value of the wrong structure is reported as
+`DecodeError`, and a node that exposes neither property simply has an empty context. Nothing is inferred, scaled,
+cached or downloaded.
+
 ### Browse filters (read-only)
 
 The Address space tree browses through `models.BrowseOptions` and `opcua/browse.py::browse_children(...,

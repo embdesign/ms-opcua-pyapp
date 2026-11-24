@@ -10,7 +10,7 @@ covered by tests, including the device-independent sequence runner for operator-
 |---|---|
 | Connection & security | Endpoint discovery, **FindServers directory lookup** (LDS/GDS or any server, optional application-URI filter, advertised URL adoption), policy/mode selection without downgrade, anonymous/username/certificate identity, client certificate & key, **local client-certificate creation** (self-signed or CSR, application URI as subjectAltName, unencrypted key with mode 600, never overwrites), and a local pre-connect check of the selected pair (expiry, application URI, key match) that warns instead of blocking, explicit server-certificate approval, trust-store management, timeouts, connection profiles (no secrets) |
 | Resilience | Automatic reconnect with exponential backoff (default on), explicit release on link loss when disabled, clear GUI states and diagnostics |
-| Address space | Lazy tree from Root/Objects or any NodeId with a browse filter (reference type, direction, include subtypes, `NodeClassMask`), attributes and references panel, explicit value read with `IndexRange`/`MaxAge`/`TimestampsToReturn`, copy NodeId, search in a downloaded snapshot, session-local live-monitor markers |
+| Address space | Lazy tree from Root/Objects or any NodeId with a browse filter (reference type, direction, include subtypes, `NodeClassMask`), attributes and references panel, explicit value read with `IndexRange`/`MaxAge`/`TimestampsToReturn`, **engineering units and value range** of the selected variable read from its `EngineeringUnits`/`EURange` properties, copy NodeId, search in a downloaded snapshot, session-local live-monitor markers |
 | Download & export | Bounded graph traversal with namespace filter, depth/node budget, concurrency/batch size, continuation-point handling, progress/cancel; explicit value/description switches and a coverage report of what is and is not in the snapshot; JSON, CSV and NodeSet2 XML |
 | NodeSet2 | Dependency closure (parents, supertypes, type definitions, encodings, type members, method argument properties), missing-dependency and unsupported-DataType reports, optional XSD validation |
 | Headless export | `opcua-export` command (Qt-free): same download/NodeSet2 pipeline as the GUI, endpoint/scope/namespace/security options, JSON manifest, explicit certificate approval, exit codes for scripting |
@@ -68,8 +68,8 @@ Recent changes and verification history are in `HANDOFF.md`.
 
 ```bash
 uv sync
-uv run pytest -q                  # 900 passed, ~8–15 min
-uv run pytest tests/unit -q       # 661 passed, ~8 s
+uv run pytest -q                  # 925 passed, ~8–15 min
+uv run pytest tests/unit -q       # 680 passed, ~8 s
 uvx ruff check src tests scripts  # clean
 uv run mypy                       # clean; typing gate for the Qt/asyncua-free modules
 uv run opcua-explorer             # launch the GUI
@@ -97,6 +97,10 @@ Integration tests start in-process demo servers on free loopback ports; GUI test
   aid and an export always uses the unfiltered hierarchical traversal.
 - A value read's `IndexRange`, `MaxAge` and `TimestampsToReturn` are requests: the NumericRange is validated
   locally, but the server decides whether it slices, caches or returns the timestamps it was asked for.
+- Engineering units and the value range are the node's own `EngineeringUnits`/`EURange` **properties**, read once
+  for the selected node (one Browse and one batched Read) and shown next to its value. Nothing is inferred, no
+  unit conversion or scaling is applied, and a node that exposes neither shows neither; the properties are not
+  part of a download or an export.
 - The server directory is a lookup only: one `FindServers` call per request on a temporary unencrypted channel.
   Entries are unverified application descriptions; there is no multicast discovery, no `FindServersOnNetwork`,
   no `RegisterServer` and no automatic connection to a found application.

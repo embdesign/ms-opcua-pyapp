@@ -21,9 +21,9 @@ Read this before changing code. It records only facts verified in this tree.
 
 ```bash
 uv sync                                   # create .venv + dev group (use --reinstall after moving the folder)
-uv run pytest -q                           # full suite, 900 passed (≈8–15 min depending on host load)
+uv run pytest -q                           # full suite, 925 passed (≈8–15 min depending on host load)
 uv run pytest -n auto --dist loadscope     # same suite in parallel (module-scoped qapp stays on one worker)
-uv run pytest tests/unit -q                # fast subset, 661 passed, ~8 s
+uv run pytest tests/unit -q                # fast subset, 680 passed, ~8 s
 uvx ruff check src tests scripts           # clean; config lives in pyproject.toml
 uv run mypy                                # typing gate for the pure modules ([tool.mypy] in pyproject)
 uv run opcua-explorer                      # launch the GUI
@@ -141,6 +141,12 @@ uv run python scripts/generate_example_comparison.py   # examples/sample-compari
   (`build_read_parameters` → `read_value_with_options`), reached through
   `OpcUaService.read_value_with_options`. The Address space panel must not build `ReadParameters` itself, and a
   NumericRange is validated there before it is sent.
+- Engineering units and the value range are read once per details read by `opcua/engineering.py::
+  read_engineering_context` into `models.EngineeringContext`: one Browse of the node's `HasProperty` references
+  and **one** batched Read of `EngineeringUnits`/`EURange`. `NodeDetails.engineering` feeds the Value panel and
+  the same facts are appended as attribute rows, so `opcua-read --attribute EngineeringUnits|EURange` needs no
+  second path. Never infer a unit or a range, never mark a property the node does not expose, and never read
+  them during a download.
 - Browse filters live in `models.BrowseOptions` and `opcua/browse.py::browse_children(..., options=...)`;
   `OpcUaService.browse_children(node, options=...)` is the only path the tree uses. Keep the
   `BrowserTab._tree_generation` guard: a cleared `QTreeWidget` deletes its items, so a late browse result must be

@@ -10,6 +10,17 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **Engineering units and value range next to the value.** Selecting a Variable now also reads its own
+  `EngineeringUnits` (an `EUInformation`) and `EURange` (a `Range`) **properties** — one Browse of its
+  `HasProperty` references and one batched Read, through the new `opcua/engineering.py::
+  read_engineering_context()` into `models.EngineeringContext` — and shows them as one *Engineering:* line under
+  the value (`Engineering: °C · range -40 … 120` in the demo) plus `EngineeringUnits`/`EURange` rows in the
+  attributes table, so `opcua-read --attribute EngineeringUnits|EURange` needs no second code path. Nothing is
+  inferred: a node that exposes neither shows nothing, a property that exists but is unreadable keeps its
+  StatusCode, a value of the wrong structure is reported as `DecodeError`, there is no unit conversion or
+  scaling, and the properties are not read during a download or written into an export. The demo's
+  `Temperature` now carries both properties (namespace 0, as Part 8 defines them) and the sample exports were
+  regenerated.
 - **CI gate and a typing gate.** `.github/workflows/ci.yml` now runs on every push to `main`/`devel` and every
   pull request: `ruff` plus `uv run mypy` in one job, the unit suite on Python 3.11, 3.12 and 3.13, the **full**
   suite on Linux (headless GUI and the in-process demo servers) and the unit suite on Windows. The Qt runtime

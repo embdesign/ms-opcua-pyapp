@@ -400,6 +400,24 @@ UaSession.read(ua.ReadParameters)          -> list[ua.DataValue]
 * `MaxAge` is `uint32` (0 = server cache allowed, max = come from the device); a `QSpinBox` is int32, so the GUI
   offers up to 2 147 483 647 while the model accepts the full protocol range.
 
+## Engineering units and value range (verified 2026-11-24)
+
+* An analog item's unit and range are **properties**, not attributes: `EngineeringUnits` (DataType
+  `EUInformation`, `ua.ObjectIds.EUInformation = 887`) and `EURange` (DataType `Range`, `ua.ObjectIds.Range =
+  884`), both with a BrowseName in namespace 0. The declaration NodeIds (`ua.ObjectIds.BaseAnalogType_EngineeringUnits
+  = 17569`, `BaseAnalogType_EURange = 17568`, `AnalogItemType_EURange = 2369`) belong to the type's property
+  declarations; an **instance** property gets a server-assigned NodeId, so it must be found by browsing
+  `HasProperty` and matching the BrowseName — reading a well-known NodeId would read the type, not the node.
+* `ua.EUInformation(NamespaceUri, UnitId, DisplayName, Description)` and `ua.Range(Low, High)` are slotted
+  generated classes; `DisplayName`/`Description` are `ua.LocalizedText` (`.Text`).
+* `session.read(...)` decodes an `ExtensionObject` whose TypeId is a known standard DataType into those classes
+  (verified against the demo server with `datatype=ua.ObjectIds.EUInformation, varianttype=ExtensionObject`), so
+  no manual `ExtensionObject` body decoding is needed. A server may still return a `Null` value or a Bad status;
+  a Good status with a value of another type is reported by the client as `DecodeError`.
+* `Node.add_property(..., varianttype=ua.VariantType.ExtensionObject, datatype=...)` is how the demo server (and
+  tests) create the properties; a plain DataVariable can carry them too — nothing about the read depends on the
+  node's TypeDefinition.
+
 ## Interactive write and method call (verified 2026-11-18)
 
 * `Node.write_value(ua.DataValue(ua.Variant(value, variant_type)))` sends one `WriteRequest`; a Bad result raises

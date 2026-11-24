@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..defaults import (
     DEFAULT_BATCH_SIZE,
@@ -14,6 +14,9 @@ from ..defaults import (
     MAX_TRAVERSAL_CONCURRENCY,
 )
 from .common import ConnectionInfo, NamespaceEntry, iso_utc, utc_now
+
+if TYPE_CHECKING:  # values.py imports this module, so the runtime import would cycle
+    from .values import EngineeringContext
 
 
 @dataclass(slots=True)
@@ -266,6 +269,9 @@ class NodeDetails:
     record: NodeRecord
     attributes: list[AttributeResult] = field(default_factory=list)
     references: list[ReferenceInfo] = field(default_factory=list)
+    #: Units and value range read from the node's own properties; ``None`` for a
+    #: node that is not a Variable.
+    engineering: EngineeringContext | None = None
 
 
 @dataclass(slots=True)
