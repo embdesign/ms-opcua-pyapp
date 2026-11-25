@@ -87,6 +87,27 @@ UaSession.read(ua.ReadParameters)          -> list[ua.DataValue]
   UserIdentityTokens, TransportProfileUri, SecurityLevel`.
 * `Client.set_security` calls `uacrypto.check_certificate(cert, application_uri, socket.gethostname())` on the
   *client* certificate: the certificate must contain the application URI, otherwise the call fails.
+* **No Part 6 ECC (verified 2026-11-24).** `asyncua.crypto.security_policies` in 2.1.0 — the pinned version and,
+  at the time of writing, the newest release on PyPI — exports only `SecurityPolicy{None, Basic128Rsa15,
+  Basic256, Basic256Sha256, Aes128Sha256RsaOaep, Aes256Sha256RsaPss}`. There is no `SecurityPolicyEcc*`, and
+  `ua.SecurityPolicyType` has no ECC member. ECC endpoints therefore cannot be used at all, and the client only
+  names such policies (`security.PART6_ECC_POLICIES`) in its diagnostics.
+
+## Certificate chains and CRLs (verified 2026-11-24)
+
+* `cryptography` 50.0.2 provides what the offline report needs: `x509.Certificate.verify_directly_issued_by(issuer)`
+  (checks the signature **and** that the issuer is a CA), `x509.Certificate.fingerprint(hashes.SHA256())`,
+  `x509.load_pem_x509_crl` / `load_der_x509_crl`, `CertificateRevocationList.is_signature_valid(public_key)`,
+  `get_revoked_certificate_by_serial_number(serial)`, and `last_update_utc` / `next_update_utc`.
+* A CRL built with `CertificateRevocationListBuilder` **must** have a `next_update` (`sign()` raises
+  `ValueError("A CRL must have a next update time")`), so `next_update_utc` is always a datetime for a valid CRL.
+* `cryptography.x509.verification` (Rust-backed) only offers `PolicyBuilder().build_server_verifier(Subject(...))`
+  and `build_client_verifier()`. Those require a DNS/IP subject, which an OPC UA application instance certificate
+  does not reliably carry (it carries the application URI), so the client does **not** use them: a false "invalid"
+  would be worse than an explicit chain report. Chain building is done with `verify_directly_issued_by` over the
+  certificates the operator stored.
+* There is no OCSP client wired in. `cryptography.x509.ocsp` exists, but a check would need a network request to
+  the responder, which this tool deliberately does not make.
 
 ## Server (demo/tests only)
 

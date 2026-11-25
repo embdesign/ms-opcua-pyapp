@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 from asyncua import Client
 from cryptography.x509 import ExtendedKeyUsageOID
 
+from opcua_explorer import cli
 from opcua_explorer.config import ConnectionSettings, TrustStore
 from opcua_explorer.demo.demo_server import start_demo_server, stop_demo_server
 from opcua_explorer.errors import (
@@ -42,6 +44,7 @@ class SecureEnv:
     model: object
     client_cert: str
     client_key: str
+    server_cert: str = ""
 
     @property
     def endpoint(self) -> str:
@@ -60,7 +63,12 @@ async def secure_server(tmp_path):
         certificate=str(server_cert), private_key=str(server_key), update_values=False
     )
     try:
-        yield SecureEnv(model=model, client_cert=str(client_cert), client_key=str(client_key))
+        yield SecureEnv(
+            model=model,
+            client_cert=str(client_cert),
+            client_key=str(client_key),
+            server_cert=str(server_cert),
+        )
     finally:
         await stop_demo_server(model)
 
@@ -160,3 +168,66 @@ async def test_unadvertised_security_mode_is_not_downgraded(secure_server, tmp_p
         assert "SignAndEncrypt" in str(excinfo.value)
     finally:
         await service.shutdown()
+
+
+def _approval_args(env: SecureEnv, trust_path: Path, *extra: str):
+    return cli.build_parser().parse_args(
+        [
+            "export",
+            "--endpoint",
+            env.endpoint,
+            "--policy",
+            "Basic256Sha256",
+            "--mode",
+            "SignAndEncrypt",
+            "--client-certificate",
+            env.client_cert,
+            "--client-key",
+            env.client_key,
+            "--trust-store",
+            str(trust_path),
+            *extra,
+        ]
+    )
+
+
+async def test_the_cli_refusal_names_the_chain_and_an_ad_hoc_ca(secure_server, tmp_path) -> None:
+    trust_path = tmp_path / "trust.json"
+    trust_store = TrustStore(trust_path)
+    service = OpcUaService(trust_store=trust_store)
+    args = _approval_args(secure_server, trust_path)
+    settings = cli.settings_from_args(args)
+    progress = cli.ProgressPrinter(sys.stderr, quiet=True)
+    try:
+        with pytest.raises(cli.CliError) as excinfo:
+            await cli.approve_server_certificate(service, settings, args, trust_store, progress)
+        message = str(excinfo.value)
+        assert "not approved" in message
+        assert "chain  :" in message
+
+        # The server certificate used as an ad-hoc anchor makes it directly trusted.
+        with_ca = _approval_args(secure_server, trust_path, "--ca", secure_server.server_cert)
+        with pytest.raises(cli.CliError) as excinfo_ca:
+            await cli.approve_server_certificate(
+                service, cli.settings_from_args(with_ca), with_ca, trust_store, progress
+            )
+        assert "Approved directly" in str(excinfo_ca.value)
+    finally:
+        await service.disconnect()
+
+
+async def test_the_cli_approval_keeps_the_chain_evidence(secure_server, tmp_path, capsys) -> None:
+    trust_path = tmp_path / "trust.json"
+    trust_store = TrustStore(trust_path)
+    service = OpcUaService(trust_store=trust_store)
+    args = _approval_args(secure_server, trust_path, "--trust-server-certificate")
+    settings = cli.settings_from_args(args)
+    progress = cli.ProgressPrinter(sys.stderr, quiet=False)
+    try:
+        await cli.approve_server_certificate(service, settings, args, trust_store, progress)
+        assert settings.server_certificate_der
+        entry = trust_store.entries[0]
+        assert entry.pem.startswith("-----BEGIN CERTIFICATE-----")
+        assert "Chain:" in capsys.readouterr().err
+    finally:
+        await service.disconnect()

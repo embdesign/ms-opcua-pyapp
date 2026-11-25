@@ -271,3 +271,63 @@ def test_recent_endpoints_are_newest_first_deduplicated_and_bounded(tmp_path) ->
     path = tmp_path / "settings.json"
     settings.save(path)
     assert AppSettings.load(path).recent_endpoints == settings.recent_endpoints
+
+
+def test_trust_store_keeps_the_certificate_and_anchors(tmp_path) -> None:
+    path = tmp_path / "trust.json"
+    store = TrustStore(path)
+    store.add("AA:BB", subject="CN=server", endpoint_url="opc.tcp://x:4840", pem="-----BEGIN CERTIFICATE-----\nserver")
+    store.add_anchor(sha256="CC:DD", subject="CN=ca", not_after="2030-01-01T00:00:00Z", pem="-----BEGIN CERTIFICATE-----\nca")
+
+    reloaded = TrustStore(path)
+
+    assert reloaded.get("aabb").pem.endswith("server")
+    assert [anchor.subject for anchor in reloaded.anchors] == ["CN=ca"]
+    # An anchor is not an approval: it never authorises a server certificate.
+    assert reloaded.is_trusted("ccdd") is False
+    assert reloaded.chain_pems == [
+        "-----BEGIN CERTIFICATE-----\nca",
+        "-----BEGIN CERTIFICATE-----\nserver",
+    ]
+    assert reloaded.remove_anchor("cc:dd") is True
+    assert TrustStore(path).anchors == []
+
+
+def test_a_version_1_trust_store_still_loads(tmp_path) -> None:
+    path = tmp_path / "trust.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "entries": [
+                    {
+                        "sha256": "aa:bb",
+                        "subject": "CN=server",
+                        "endpoint_url": "opc.tcp://x:4840",
+                        "added_utc": "2026-01-01T00:00:00+00:00",
+                        "not_after": "2027-01-01T00:00:00Z",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    store = TrustStore(path)
+
+    assert store.is_trusted("aabb") is True
+    assert store.get("aabb").pem == ""
+    assert store.anchors == [] and store.crls == []
+    assert store.chain_pems == []
+
+
+def test_the_trust_store_document_is_version_2_and_public_data_only(tmp_path) -> None:
+    path = tmp_path / "trust.json"
+    store = TrustStore(path)
+    store.add("aa:bb", subject="CN=server", endpoint_url="opc.tcp://x:4840", pem="pem")
+
+    document = json.loads(path.read_text(encoding="utf-8"))
+
+    assert document["version"] == 2
+    assert document["entries"][0]["pem"] == "pem"
+    assert document["anchors"] == [] and document["crls"] == []

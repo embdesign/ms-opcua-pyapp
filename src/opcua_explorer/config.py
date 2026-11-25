@@ -101,6 +101,10 @@ class TrustedCertificate:
     endpoint_url: str
     added_utc: str
     not_after: str | None = None
+    #: PEM text of the approved certificate (public data). Used to report whether a
+    #: newly presented certificate chains to something already approved; empty for
+    #: entries written by a version-1 trust store or by an external tool.
+    pem: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -113,20 +117,95 @@ class TrustedCertificate:
             endpoint_url=str(data.get("endpoint_url", "")),
             added_utc=str(data.get("added_utc", "")),
             not_after=data.get("not_after"),
+            pem=str(data.get("pem") or ""),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class TrustedAnchor:
+    """A CA certificate imported as a chain anchor (public data).
+
+    An anchor is **not** an approval for the certificate itself: it only lets the
+    client report that a presented certificate chains to it. A server certificate
+    is still accepted only when its own fingerprint is in ``entries`` or the
+    operator approves it explicitly.
+    """
+
+    sha256: str
+    subject: str
+    added_utc: str
+    not_after: str | None
+    pem: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> TrustedAnchor:
+        return cls(
+            sha256=normalize_fingerprint(str(data.get("sha256", ""))),
+            subject=str(data.get("subject", "")),
+            added_utc=str(data.get("added_utc", "")),
+            not_after=data.get("not_after"),
+            pem=str(data.get("pem") or ""),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class TrustedCrl:
+    """One certificate revocation list an operator loaded (public data).
+
+    ``sha256`` is the digest of the DER form, so loading the same list twice does
+    not duplicate it. ``this_update``/``next_update`` are ISO-8601 UTC strings;
+    ``next_update`` is ``None`` when the list does not say when it expires (which
+    the client reports as a stale list rather than guessing).
+    """
+
+    sha256: str
+    issuer: str
+    this_update: str
+    next_update: str | None
+    pem: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> TrustedCrl:
+        return cls(
+            sha256=normalize_fingerprint(str(data.get("sha256", ""))),
+            issuer=str(data.get("issuer", "")),
+            this_update=str(data.get("this_update", "")),
+            next_update=data.get("next_update"),
+            pem=str(data.get("pem") or ""),
         )
 
 
 class TrustStore:
-    """Persistent allow-list of approved server-certificate fingerprints."""
+    """Persistent allow-list of approved server-certificate fingerprints.
+
+    Document version 2 also keeps the approved certificate as PEM text and the
+    certificate revocation lists an operator loaded, so the client can report
+    whether a newly presented certificate chains to an approval and whether it is
+    revoked (see ``opcua.security.inspect_certificate_chain``). Version-1
+    documents load unchanged; an entry without ``pem`` still authorises its
+    fingerprint, it just cannot serve as a chain anchor.
+
+    Only public data is stored: certificates and CRLs. No key and no password.
+    """
 
     def __init__(self, path: Path | str | None = None) -> None:
         self.path = Path(path) if path is not None else (config_dir() / "trusted_server_certificates.json")
         self._entries: dict[str, TrustedCertificate] = {}
+        self._anchors: dict[str, TrustedAnchor] = {}
+        self._crls: dict[str, TrustedCrl] = {}
         self.load()
 
     # -- persistence ------------------------------------------------------
     def load(self) -> None:
         self._entries.clear()
+        self._anchors.clear()
+        self._crls.clear()
         try:
             raw = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -148,13 +227,33 @@ class TrustStore:
                 continue
             if entry.sha256:
                 self._entries[entry.sha256] = entry
+        for item in data.get("crls", []):
+            if not isinstance(item, dict):
+                continue
+            try:
+                crl = TrustedCrl.from_dict(item)
+            except (TypeError, ValueError):
+                continue
+            if crl.sha256:
+                self._crls[crl.sha256] = crl
+        for item in data.get("anchors", []):
+            if not isinstance(item, dict):
+                continue
+            try:
+                anchor = TrustedAnchor.from_dict(item)
+            except (TypeError, ValueError):
+                continue
+            if anchor.sha256:
+                self._anchors[anchor.sha256] = anchor
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
-            "version": 1,
-            "note": "Server certificates explicitly approved by the operator.",
+            "version": 2,
+            "note": "Server certificates explicitly approved by the operator, trust anchors and CRLs loaded by the operator.",
             "entries": [entry.to_dict() for entry in sorted(self._entries.values(), key=lambda e: e.added_utc)],
+            "anchors": [anchor.to_dict() for anchor in sorted(self._anchors.values(), key=lambda a: a.added_utc)],
+            "crls": [crl.to_dict() for crl in sorted(self._crls.values(), key=lambda c: c.this_update)],
         }
         assert_no_secrets(payload, context=str(self.path))
         tmp = self.path.with_suffix(".tmp")
@@ -166,6 +265,25 @@ class TrustStore:
     def entries(self) -> list[TrustedCertificate]:
         return sorted(self._entries.values(), key=lambda entry: entry.added_utc)
 
+    @property
+    def crls(self) -> list[TrustedCrl]:
+        return sorted(self._crls.values(), key=lambda crl: crl.this_update)
+
+    @property
+    def anchors(self) -> list[TrustedAnchor]:
+        return sorted(self._anchors.values(), key=lambda anchor: anchor.added_utc)
+
+    @property
+    def chain_pems(self) -> list[str]:
+        """PEM text that may act as a chain anchor: anchors first, then approvals."""
+        pems = [anchor.pem for anchor in self.anchors if anchor.pem]
+        pems.extend(entry.pem for entry in self.entries if entry.pem)
+        return pems
+
+    @property
+    def crl_pems(self) -> list[str]:
+        return [crl.pem for crl in self.crls if crl.pem]
+
     def is_trusted(self, sha256: str) -> bool:
         return normalize_fingerprint(sha256) in self._entries
 
@@ -173,23 +291,65 @@ class TrustStore:
         return self._entries.get(normalize_fingerprint(sha256))
 
     # -- mutation ---------------------------------------------------------
-    def add(self, sha256: str, *, subject: str, endpoint_url: str, not_after: str | None = None) -> TrustedCertificate:
+    def add(
+        self,
+        sha256: str,
+        *,
+        subject: str,
+        endpoint_url: str,
+        not_after: str | None = None,
+        pem: str = "",
+    ) -> TrustedCertificate:
         entry = TrustedCertificate(
             sha256=normalize_fingerprint(sha256),
             subject=subject,
             endpoint_url=endpoint_url,
             added_utc=datetime.now(UTC).isoformat(timespec="seconds"),
             not_after=not_after,
+            pem=pem,
         )
         self._entries[entry.sha256] = entry
         self.save()
         return entry
+
+    def add_crl(self, crl: TrustedCrl) -> TrustedCrl:
+        self._crls[crl.sha256] = crl
+        self.save()
+        return crl
+
+    def add_anchor(self, *, sha256: str, subject: str, not_after: str | None, pem: str) -> TrustedAnchor:
+        anchor = TrustedAnchor(
+            sha256=normalize_fingerprint(sha256),
+            subject=subject,
+            added_utc=datetime.now(UTC).isoformat(timespec="seconds"),
+            not_after=not_after,
+            pem=pem,
+        )
+        self._anchors[anchor.sha256] = anchor
+        self.save()
+        return anchor
+
+    def remove_anchor(self, sha256: str) -> bool:
+        key = normalize_fingerprint(sha256)
+        if key not in self._anchors:
+            return False
+        del self._anchors[key]
+        self.save()
+        return True
 
     def remove(self, sha256: str) -> bool:
         key = normalize_fingerprint(sha256)
         if key not in self._entries:
             return False
         del self._entries[key]
+        self.save()
+        return True
+
+    def remove_crl(self, sha256: str) -> bool:
+        key = normalize_fingerprint(sha256)
+        if key not in self._crls:
+            return False
+        del self._crls[key]
         self.save()
         return True
 

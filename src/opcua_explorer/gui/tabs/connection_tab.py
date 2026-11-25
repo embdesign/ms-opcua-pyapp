@@ -38,6 +38,7 @@ from ...certificate_creation import CertificateCreationError, create_certificate
 from ...config import AppSettings, ConnectionProfile, ConnectionSettings, config_dir
 from ...errors import EndpointNotAdvertisedError
 from ...models import ConnectionInfo, DiscoveryResult
+from ...opcua.certificate_chain import certificate_pem, inspect_certificate_chain
 from ...opcua.client_service import OpcUaService
 from ...opcua.security import (
     all_policies,
@@ -813,11 +814,18 @@ class ConnectionTab(QWidget):
                 return
             if not self._service.trust_store.is_trusted(fingerprint):
                 known = self._service.trust_store.get(summary.sha256 or "")
+                trust_store = self._service.trust_store
+                report = inspect_certificate_chain(
+                    endpoint.certificate_der,
+                    trusted_pems=trust_store.chain_pems,
+                    crl_pems=trust_store.crl_pems,
+                )
                 approved = CertificateReviewDialog.ask(
                     self,
                     endpoint,
                     summary,
                     replacing_fingerprint=known.subject if known else None,
+                    report=report,
                 )
                 if not approved:
                     _logger.info("Connection cancelled by the operator: server certificate not approved")
@@ -825,14 +833,18 @@ class ConnectionTab(QWidget):
                     set_chip_state(self.status_chip, "disconnected")
                     self.status_chip.setText("Disconnected (certificate not approved)")
                     return
-                self._service.trust_store.add(
+                trust_store.add(
                     fingerprint,
                     subject=summary.subject,
                     endpoint_url=endpoint.endpoint_url,
                     not_after=summary.not_after,
+                    pem=certificate_pem(endpoint.certificate_der),
                 )
                 _logger.info(
-                    "Approved server certificate %s… for %s", (summary.sha256 or "")[:16], endpoint.endpoint_url
+                    "Approved server certificate %s… for %s (%s)",
+                    (summary.sha256 or "")[:16],
+                    endpoint.endpoint_url,
+                    report.status,
                 )
             settings.server_certificate_der = endpoint.certificate_der
 

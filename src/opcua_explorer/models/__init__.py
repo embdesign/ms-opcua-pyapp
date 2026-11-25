@@ -26,8 +26,13 @@ from __future__ import annotations
 
 from .certificates import (
     CERTIFICATE_MODES,
+    CHAIN_STATUSES,
+    REVOCATION_STATUSES,
+    CertificateChainReport,
     CertificateFiles,
     CertificateSpec,
+    ChainLink,
+    RevocationCheck,
 )
 from .common import (
     STATUS_CANCELLED,
@@ -161,6 +166,8 @@ __all__ = [
     "BROWSE_REFERENCE_TYPES",
     "BrowseOptions",
     "CERTIFICATE_MODES",
+    "CHAIN_STATUSES",
+    "REVOCATION_STATUSES",
     "CONDITION_ACTION_LABELS",
     "CONDITION_ACTION_METHODS",
     "CONDITION_ACTIONS",
@@ -171,8 +178,10 @@ __all__ = [
     "ConditionState",
     "ConditionStateSnapshot",
     "CREATABLE_NODE_CLASSES",
+    "CertificateChainReport",
     "CertificateFiles",
     "CertificateSpec",
+    "ChainLink",
     "ChildEntry",
     "ConditionRefreshResult",
     "ConnectionInfo",
@@ -223,6 +232,7 @@ __all__ = [
     "REFRESH_END_EVENT_TYPE_ID",
     "REFRESH_START_EVENT_TYPE_ID",
     "ReferenceInfo",
+    "RevocationCheck",
     "SEQUENCE_FORMAT",
     "SEQUENCE_STEP_KINDS",
     "SEQUENCE_VERSION",

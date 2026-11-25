@@ -123,6 +123,42 @@ def policy_class(uri: str) -> type | None:
     return None if info is None else info.policy_class
 
 
+#: OPC UA Part 6 ECC policies. They are listed only so this client can *name*
+#: them: asyncua 2.1.0 (the pinned and currently newest release) implements the
+#: RSA policies above and has no ``SecurityPolicyEcc*`` class, so an endpoint that
+#: offers ECC cannot be used here. Reporting that by name beats calling the policy
+#: "unknown" and having the operator guess whether the URI or the client is wrong.
+PART6_ECC_POLICIES: tuple[tuple[str, str], ...] = (
+    ("http://opcfoundation.org/UA/SecurityPolicy#ECC_nistP256", "ECC_nistP256"),
+    ("http://opcfoundation.org/UA/SecurityPolicy#ECC_nistP384", "ECC_nistP384"),
+    ("http://opcfoundation.org/UA/SecurityPolicy#ECC_brainpoolP256r1", "ECC_brainpoolP256r1"),
+    ("http://opcfoundation.org/UA/SecurityPolicy#ECC_brainpoolP384r1", "ECC_brainpoolP384r1"),
+    ("http://opcfoundation.org/UA/SecurityPolicy#ECC_curve25519", "ECC_curve25519"),
+    ("http://opcfoundation.org/UA/SecurityPolicy#ECC_curve448", "ECC_curve448"),
+)
+_ECC_BY_URI = dict(PART6_ECC_POLICIES)
+_ECC_LABELS = frozenset(label for _, label in PART6_ECC_POLICIES)
+
+#: Why an ECC endpoint cannot be selected (checked against the installed asyncua).
+ECC_UNSUPPORTED_REASON = (
+    "This build's asyncua 2.1.0 implements the RSA security policies only "
+    "(Basic128Rsa15, Basic256, Basic256Sha256, Aes128_Sha256_RsaOaep, "
+    "Aes256_Sha256_RsaPss); OPC UA Part 6 ECC is not implemented, so that endpoint cannot be used."
+)
+
+
+def unsupported_policy_note(value: str | None) -> str | None:
+    """Explain a Part 6 ECC policy given its URI **or** its label, else ``None``."""
+    if not value:
+        return None
+    label = _ECC_BY_URI.get(value)
+    if label is None and value in _ECC_LABELS:
+        label = value
+    if label is None:
+        return None
+    return f"{label} is an OPC UA Part 6 ECC policy. {ECC_UNSUPPORTED_REASON}"
+
+
 def mode_name(mode: ua.MessageSecurityMode | int | str | None) -> str:
     """Canonical display name of a MessageSecurityMode."""
     if mode is None:
@@ -501,9 +537,17 @@ def select_endpoint(endpoints: list[EndpointInfo], policy_uri: str, security_mod
     ]
     if not candidates:
         advertised = ", ".join(sorted({endpoint.label() for endpoint in endpoints})) or "none"
+        ecc = sorted(
+            {
+                label
+                for label in (_ECC_BY_URI.get(endpoint.security_policy_uri or "") for endpoint in endpoints)
+                if label
+            }
+        )
+        ecc_note = f" {ECC_UNSUPPORTED_REASON} Offending policy: {', '.join(ecc)}." if ecc else ""
         raise EndpointNotAdvertisedError(
             f"The server does not advertise {policy_label(policy_uri)} / {security_mode}. "
-            f"Advertised endpoints: {advertised}. "
+            f"Advertised endpoints: {advertised}.{ecc_note} "
             "No automatic fallback to a weaker configuration was performed."
         )
     # Highest security level first; stable for equal levels.

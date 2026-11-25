@@ -21,9 +21,9 @@ Read this before changing code. It records only facts verified in this tree.
 
 ```bash
 uv sync                                   # create .venv + dev group (use --reinstall after moving the folder)
-uv run pytest -q                           # full suite, 925 passed (≈8–15 min depending on host load)
+uv run pytest -q                           # full suite, 955 passed (≈8–15 min depending on host load)
 uv run pytest -n auto --dist loadscope     # same suite in parallel (module-scoped qapp stays on one worker)
-uv run pytest tests/unit -q                # fast subset, 680 passed, ~8 s
+uv run pytest tests/unit -q                # fast subset, 696 passed, ~11 s
 uvx ruff check src tests scripts           # clean; config lives in pyproject.toml
 uv run mypy                                # typing gate for the pure modules ([tool.mypy] in pyproject)
 uv run opcua-explorer                      # launch the GUI
@@ -237,6 +237,13 @@ uv run python scripts/generate_example_comparison.py   # examples/sample-compari
   certificate approval (`set_security` always receives approved DER), no credentials in profiles/projects,
   secret redaction in logs, read-only checks by default, guarded operations only for explicitly configured and
   confirmed single targets, no automatic retry/restore of writes.
+- Certificate trust is **one decision plus one evidence path**: `config.TrustStore` (document version 2) keeps
+  approved fingerprints (`entries`), CA anchors (`anchors`) and CRLs (`crls`); only `entries` authorises a
+  connection, and an anchor or a CRL must never make a certificate acceptable. `opcua/certificate_chain.py::
+  inspect_certificate_chain` is the only chain/revocation implementation (offline, `cryptography` only, no OCSP,
+  no fetching); the GUI dialog, the trust-store dialog and `cli.approve_server_certificate` all render its
+  `summary_text()`. `security.PART6_ECC_POLICIES` is for reporting only — asyncua 2.1.0 has no `SecurityPolicyEcc*`
+  class, so never add an ECC entry to `_POLICIES` or claim ECC support without a verified API.
 - Safety-relevant operator text (equipment warning, guarded confirmation, connection diagnostics) lives in
   `operator_text.py`, not in widgets. Edit it there and extend `tests/unit/test_operator_text.py`.
 - `ConnectionProfile.to_settings()` is the only profile→runtime mapping; project validation and any new caller

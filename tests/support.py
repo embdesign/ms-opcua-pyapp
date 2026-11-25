@@ -118,3 +118,97 @@ def make_test_run(*, failing: bool = False, cancelled: bool = False):
     run.finished_at = run.started_at + timedelta(seconds=1.5)
     return run
 
+
+
+def _key_usage(*, cert_sign: bool = False, crl_sign: bool = False) -> x509.KeyUsage:
+    return x509.KeyUsage(
+        digital_signature=not cert_sign,
+        content_commitment=False,
+        key_encipherment=False,
+        data_encipherment=False,
+        key_agreement=False,
+        key_cert_sign=cert_sign,
+        crl_sign=crl_sign,
+        encipher_only=False,
+        decipher_only=False,
+    )
+
+
+def make_ca_certificate(*, common_name: str = "test-ca", valid_days: int = 365):
+    """A throw-away CA certificate and its key (for chain tests)."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    now = datetime.now(UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=valid_days))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(_key_usage(cert_sign=True, crl_sign=True), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    return certificate, key
+
+
+def make_server_certificate(ca_certificate, ca_key, *, common_name: str = "test-server", valid_days: int = 90):
+    """A server certificate issued by ``ca_certificate`` (for chain tests)."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = datetime.now(UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)]))
+        .issuer_name(ca_certificate.subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=valid_days))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+        .sign(ca_key, hashes.SHA256())
+    )
+    return certificate, key
+
+
+def certificate_der(certificate) -> bytes:
+    return certificate.public_bytes(serialization.Encoding.DER)
+
+
+def certificate_pem(certificate) -> str:
+    return certificate.public_bytes(serialization.Encoding.PEM).decode("ascii")
+
+
+def make_crl_pem(
+    ca_certificate,
+    ca_key,
+    *,
+    revoked=(),
+    next_update_days: int = 7,
+    last_update_hours: int = 1,
+    signer_key=None,
+) -> str:
+    """A CRL for ``ca_certificate``; ``revoked`` lists certificates to list."""
+    now = datetime.now(UTC)
+    next_update = now + timedelta(days=next_update_days)
+    last_update = now - timedelta(hours=last_update_hours)
+    if next_update <= last_update:
+        # An intentionally expired CRL still needs a consistent pair of dates.
+        last_update = next_update - timedelta(hours=1)
+    builder = (
+        x509.CertificateRevocationListBuilder()
+        .issuer_name(ca_certificate.subject)
+        .last_update(last_update)
+        .next_update(next_update)
+    )
+    for certificate in revoked:
+        builder = builder.add_revoked_certificate(
+            x509.RevokedCertificateBuilder()
+            .serial_number(certificate.serial_number)
+            .revocation_date(now - timedelta(hours=2))
+            .build()
+        )
+    crl = builder.sign(signer_key or ca_key, hashes.SHA256())
+    return crl.public_bytes(serialization.Encoding.PEM).decode("ascii")

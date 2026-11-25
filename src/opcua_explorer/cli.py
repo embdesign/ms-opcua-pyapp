@@ -47,6 +47,7 @@ from .config import NONE_POLICY_URI, ConnectionSettings, TrustStore, normalize_f
 from .defaults import DEFAULT_BATCH_SIZE, DEFAULT_CONCURRENCY, DEFAULT_MAX_DEPENDENCIES, DEFAULT_MAX_NODES
 from .errors import OpcUaExplorerError
 from .models import TraversalConfig, TraversalProgress
+from .opcua.certificate_chain import certificate_der_from_bytes, certificate_pem, inspect_certificate_chain, load_crl
 from .opcua.client_service import OpcUaService
 from .opcua.nodeset2 import NodeSet2Config, NodeSet2Result
 from .opcua.security import (
@@ -56,6 +57,7 @@ from .opcua.security import (
     policy_from_label,
     policy_from_uri,
     summarize_certificate,
+    unsupported_policy_note,
 )
 
 _logger = logging.getLogger(__name__)
@@ -141,6 +143,26 @@ def add_connection_arguments(parser: argparse.ArgumentParser) -> None:
         "--trust-store",
         metavar="FILE",
         help="trust store file to use instead of the application default",
+    )
+    connection.add_argument(
+        "--ca",
+        action="append",
+        metavar="FILE",
+        default=[],
+        help=(
+            "CA certificate (.pem/.der) used only to report whether the server certificate chains to it; "
+            "repeat for a chain. Ad-hoc: nothing is persisted (the GUI trust store keeps anchors)"
+        ),
+    )
+    connection.add_argument(
+        "--crl",
+        action="append",
+        metavar="FILE",
+        default=[],
+        help=(
+            "certificate revocation list (.pem/.der) used only to report the server certificate's "
+            "revocation status; repeat for several. Ad-hoc: nothing is persisted"
+        ),
     )
     connection.add_argument("--timeout", type=float, default=10.0, help="request timeout in seconds")
     connection.add_argument("--connect-timeout", type=float, default=10.0, help="connect timeout in seconds")
@@ -259,6 +281,9 @@ def _policy_uri(value: str | None) -> str:
         return NONE_POLICY_URI
     info = policy_from_label(value) or policy_from_uri(value)
     if info is None:
+        ecc = unsupported_policy_note(value)
+        if ecc is not None:
+            raise CliError(ecc)
         known = ", ".join(info.label for info in all_policies())
         raise CliError(f"Unknown security policy {value!r}. Known policies: {known}.")
     return info.uri
@@ -423,6 +448,33 @@ def _sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _chain_pems_from_args(args: argparse.Namespace) -> list[str]:
+    """PEM text of the ``--ca`` files, for chain reporting only (never an approval)."""
+    pems: list[str] = []
+    for value in getattr(args, "ca", None) or []:
+        path = Path(value)
+        try:
+            raw = path.read_bytes()
+        except OSError as exc:
+            raise CliError(f"{path} could not be read: {exc}") from exc
+        der = certificate_der_from_bytes(raw)
+        if der is None:
+            raise CliError(f"{path} does not contain an X.509 certificate.")
+        pems.append(certificate_pem(der))
+    return pems
+
+
+def _crl_pems_from_args(args: argparse.Namespace) -> list[str]:
+    """PEM text of the ``--crl`` files; a bad file is a usage error, not ignored."""
+    pems: list[str] = []
+    for value in getattr(args, "crl", None) or []:
+        try:
+            pems.append(load_crl(value).pem)
+        except ValueError as exc:
+            raise CliError(str(exc)) from exc
+    return pems
+
+
 def _note_client_certificate(settings: ConnectionSettings, progress: ProgressPrinter) -> None:
     """Report local problems with ``--client-certificate``/``--client-key`` before connecting.
 
@@ -454,8 +506,12 @@ async def approve_server_certificate(
     The decision is never implicit: the certificate must already be in the trust
     store, be approved for this run with ``--trust-server-certificate``, or be
     supplied with ``--server-certificate`` and match what the server advertises.
+    Chain and revocation evidence (``--ca``/``--crl`` and the trust store) is
+    printed, but never decides on its own.
     """
     _note_client_certificate(settings, progress)
+    chain_pems = _chain_pems_from_args(args)
+    crl_pems = _crl_pems_from_args(args)
     discovery = await service.discover(
         settings.endpoint_url,
         request_timeout=settings.request_timeout,
@@ -484,6 +540,11 @@ async def approve_server_certificate(
     if not der:
         raise CliError("The endpoint did not provide a server certificate, so no secure session is possible.")
     summary = summarize_certificate(der)
+    report = inspect_certificate_chain(
+        der,
+        trusted_pems=[*trust_store.chain_pems, *chain_pems],
+        crl_pems=[*trust_store.crl_pems, *crl_pems],
+    )
 
     if not trust_store.is_trusted(summary.sha256):
         if not args.trust_server_certificate:
@@ -491,15 +552,22 @@ async def approve_server_certificate(
                 "The server certificate is not approved. Verify this fingerprint out-of-band, then re-run "
                 "with --trust-server-certificate (or pass the approved file with --server-certificate):\n"
                 f"  subject: {summary.subject}\n"
-                f"  sha256 : {summary.fingerprint_colon}"
+                f"  sha256 : {summary.fingerprint_colon}\n"
+                f"  chain  : {report.summary_text()}"
             )
         trust_store.add(
             summary.sha256,
             subject=summary.subject,
             endpoint_url=settings.endpoint_url,
             not_after=summary.not_after,
+            pem=certificate_pem(der),
         )
         progress.note(f"Approved server certificate {summary.subject or 'unknown subject'} ({summary.fingerprint_colon})")
+        progress.note(f"Chain: {report.summary_text()}")
+        if report.is_revoked:
+            progress.note("WARNING: the certificate is listed as revoked by a CRL you supplied; approval is yours.")
+    else:
+        _logger.debug("Server certificate already approved (%s): %s", summary.sha256[:16], report.status)
     settings.server_certificate_der = der
 
 

@@ -139,4 +139,177 @@ class CertificateFiles:
         }
 
 
-__all__ = ["CERTIFICATE_MODES", "CertificateFiles", "CertificateSpec"]
+
+
+
+# ---------------------------------------------------------------------------
+# Server-certificate chain and revocation report (display only)
+# ---------------------------------------------------------------------------
+
+#: How a presented certificate relates to the certificates an operator approved.
+#: ``incomplete`` means the issuing certificate is not in the trust store, so no
+#: chain can be built from the evidence this client has (it never guesses one).
+CHAIN_STATUSES = (
+    "directly-trusted",
+    "chained",
+    "self-signed",
+    "incomplete",
+    "invalid",
+    "unparseable",
+)
+
+#: Revocation outcomes; ``no-crl`` means "unknown", never "good".
+REVOCATION_STATUSES = (
+    "revoked",
+    "not-revoked",
+    "no-crl",
+    "issuer-unavailable",
+    "crl-expired",
+    "crl-signature-invalid",
+)
+
+
+@dataclass(slots=True)
+class ChainLink:
+    """One certificate of the presented chain, nearest first."""
+
+    subject: str
+    issuer: str
+    sha256: str
+    not_before: str | None = None
+    not_after: str | None = None
+    #: True for the certificate whose fingerprint an operator approved.
+    trusted: bool = False
+    problems: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "subject": self.subject,
+            "issuer": self.issuer,
+            "sha256": self.sha256,
+            "not_before": self.not_before,
+            "not_after": self.not_after,
+            "trusted": self.trusted,
+            "problems": list(self.problems),
+        }
+
+
+@dataclass(slots=True)
+class RevocationCheck:
+    """What the available CRLs say about one certificate."""
+
+    subject: str
+    sha256: str
+    status: str
+    detail: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "subject": self.subject,
+            "sha256": self.sha256,
+            "status": self.status,
+            "detail": self.detail,
+        }
+
+
+@dataclass(slots=True)
+class CertificateChainReport:
+    """Offline evidence about a server certificate's chain and revocation.
+
+    This is a **report**, not a trust decision: the connection is still authorized
+    only by the approved fingerprint in the trust store (or by an explicit
+    ``--trust-server-certificate`` / dialog confirmation). Nothing here enables a
+    connection, and ``unknown`` is never presented as ``good``.
+    """
+
+    status: str = "unparseable"
+    links: list[ChainLink] = field(default_factory=list)
+    revocation: list[RevocationCheck] = field(default_factory=list)
+    trusted_fingerprint: str = ""
+    problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def is_trusted(self) -> bool:
+        """True when the approval covers this certificate (fingerprint or chain).
+
+        Read ``problems`` and ``is_revoked`` next to it: this says what the client
+        will accept, not that the chain is flawless.
+        """
+        return self.status in ("directly-trusted", "chained")
+
+    @property
+    def has_problems(self) -> bool:
+        return bool(self.problems)
+
+    @property
+    def is_revoked(self) -> bool:
+        return any(check.status == "revoked" for check in self.revocation)
+
+    def _chain_sentence(self) -> str:
+        anchor = self.links[-1].subject if self.links else ""
+        if self.status == "directly-trusted":
+            return "Approved directly: this certificate's fingerprint is in the trust store."
+        if self.status == "chained":
+            return (
+                f"Chains to the approved certificate {anchor} "
+                f"({len(self.links)} certificate(s) verified); the approval is for that certificate."
+            )
+        if self.status == "self-signed":
+            return "Self-signed certificate; it is not approved on this computer."
+        if self.status == "incomplete":
+            return "Chain incomplete: the issuing certificate is not in the trust store."
+        if self.status == "invalid":
+            return "Chain invalid; see the problems below."
+        return "The certificate could not be parsed or inspected."
+
+    def summary_text(self) -> str:
+        """One operator-facing paragraph for a dialog, a log line or a CLI error."""
+        parts = [self._chain_sentence()]
+        revoked = [check for check in self.revocation if check.status == "revoked"]
+        verified = [check for check in self.revocation if check.status == "not-revoked"]
+        unknown = [
+            check
+            for check in self.revocation
+            if check.status not in ("revoked", "not-revoked", "issuer-unavailable")
+        ]
+        if revoked:
+            details = "; ".join(f"{check.subject}{f' ({check.detail})' if check.detail else ''}" for check in revoked)
+            parts.append(f"REVOKED: {details}.")
+        if verified:
+            parts.append(f"Not revoked ({len(verified)} certificate(s) checked against a current CRL).")
+        if unknown:
+            issuers = ", ".join(sorted({check.subject for check in unknown}))
+            parts.append(
+                f"Revocation status unknown for {issuers}: "
+                f"{unknown[0].detail or 'no usable CRL in the trust store'}."
+            )
+        if self.problems:
+            parts.append(" ".join(self.problems))
+        return " ".join(parts)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "is_trusted": self.is_trusted,
+            "is_revoked": self.is_revoked,
+            "has_problems": self.has_problems,
+            "trusted_fingerprint": self.trusted_fingerprint,
+            "links": [link.to_dict() for link in self.links],
+            "revocation": [check.to_dict() for check in self.revocation],
+            "problems": list(self.problems),
+            "notes": list(self.notes),
+            "summary": self.summary_text(),
+        }
+
+
+__all__ = [
+    "CHAIN_STATUSES",
+    "REVOCATION_STATUSES",
+    "CERTIFICATE_MODES",
+    "CertificateChainReport",
+    "CertificateFiles",
+    "CertificateSpec",
+    "ChainLink",
+    "RevocationCheck",
+]

@@ -10,6 +10,21 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **Certificate chains, revocation evidence and named ECC policies.** The trust store (document **version 2**,
+  version-1 files still load) now also keeps the approved certificate itself plus **CA anchors** and **CRLs** an
+  operator imported — none of which authorises a connection, because only the approved fingerprint does. The new
+  offline `opcua/certificate_chain.py::inspect_certificate_chain()` builds the chain from the store's
+  certificates (verifying every link with `verify_directly_issued_by`), reports `directly-trusted` / `chained` /
+  `self-signed` / `incomplete` / `invalid`, and checks each certificate against the newest CRL whose issuer
+  matches (signature checked with the issuer key, `nextUpdate` enforced, serial looked up), reporting `revoked`,
+  `not-revoked` or an explicit unknown (`no-crl`, `crl-expired`, `crl-signature-invalid`, `issuer-unavailable`).
+  The certificate review dialog shows the report next to the fingerprint and warns loudly when revoked; the
+  **Trusted certificates…** window lists approvals and anchors, imports a CA certificate and loads or removes
+  CRLs; the connection CLIs accept ad-hoc `--ca FILE` and `--crl FILE` (never persisted) and print the same
+  sentence when they refuse or approve a certificate. No OCSP and no CRL fetching: both need network calls, so
+  the report stays local and says what it could not check. OPC UA Part 6 ECC is **not implementable with
+  asyncua 2.1.0** (verified: no `SecurityPolicyEcc*` class, also in the newest release), so an ECC endpoint and
+  `--policy ECC_…` are now reported by policy name with that reason instead of as an unknown policy.
 - **Engineering units and value range next to the value.** Selecting a Variable now also reads its own
   `EngineeringUnits` (an `EUInformation`) and `EURange` (a `Range`) **properties** — one Browse of its
   `HasProperty` references and one batched Read, through the new `opcua/engineering.py::

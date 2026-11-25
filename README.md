@@ -20,7 +20,7 @@ Windows and Linux, no Docker.
 > connection profiles and versioned project files, a headless comparison of two address spaces
 > (`opcua-compare`, also available as a Compare tab and usable with saved JSON exports), and operator-written
 > control sequences with a gate, dry run and run timeline (Sequences tab and `opcua-run-sequence`). The automated
-> suite has 925 tests (680 unit + 245 integration). See
+> suite has 955 tests (696 unit + 259 integration). See
 > [Limitations](#10-limitations) for what is deliberately *not* claimed, [PLAN.md](PLAN.md) for the
 > delivered scope and [HANDOFF.md](HANDOFF.md) for maintenance guidance.
 
@@ -280,7 +280,18 @@ Start with `--no-username` to disable username authentication.
 
 Trust store location: `%APPDATA%\opcua-explorer\trusted_server_certificates.json` on Windows,
 `~/.config/opcua-explorer/trusted_server_certificates.json` on Linux. It is managed in the GUI via
-**Trusted certificates…**.
+**Trusted certificates…**, which lists the approved fingerprints and, in the same window, the **CA anchors**
+and **CRLs** you import.
+
+* **A chain report, not a trust shortcut.** When a certificate is reviewed, the dialog also states whether it
+  chains to a CA anchor (a certificate you imported, never accepted as a server certificate itself) and what the
+  loaded CRLs say about it — revoking, refusing to use an expired or wrongly signed list, and treating a missing
+  CRL as *unknown*. The fingerprint approval stays the only way in; OCSP is not implemented because it needs a
+  network call to a responder.
+* **Part 6 ECC is not available in this build.** asyncua 2.1.0 implements `None`, `Basic128Rsa15`, `Basic256`,
+  `Basic256Sha256`, `Aes128_Sha256_RsaOaep` and `Aes256_Sha256_RsaPss`. An endpoint that only offers
+  `SecurityPolicy#ECC_*` is named with that reason (and `--policy ECC_nistP256` is refused the same way) instead
+  of failing as an unknown policy; the client does not implement the secure channel itself.
 
 ### Optional: try a secure connection
 
@@ -812,7 +823,7 @@ StatusCodes and the restore outcome, so a change can always be traced afterwards
 uv sync
 uv run pytest -q                          # unit + integration (starts a local demo server)
 uv run pytest -n auto --dist loadscope    # parallel run (qapp is module-scoped)
-uv run pytest tests/unit -q               # fast, no network (680 tests, ~9 s)
+uv run pytest tests/unit -q               # fast, no network (696 tests, ~11 s)
 uvx ruff check src tests scripts          # lint gate
 uv run mypy                               # typing gate for the Qt/asyncua-free modules
 ```
@@ -1000,6 +1011,23 @@ The implemented scope is complete; the following are **not** claimed:
   application URI in `subjectAltName`, key that does not belong to the certificate); that check is a
   warning with an explicit *Connect anyway?* question, never a silent block, and the server's own answer
   stays the verdict. `opcua-monitor`/`opcua-events` print the same findings on stderr.
+* **Chain and revocation evidence does not replace the approval.** The client reports whether a presented
+  certificate chains to a **CA anchor** imported into the trust store and whether a loaded **CRL** lists it as
+  revoked. All of it is local and offline, and it never decides: the certificate is accepted only when its own
+  fingerprint is approved (or `--trust-server-certificate` / the dialog confirmation says so), and an anchor is
+  deliberately not an approval. A missing CRL, a CRL that expired or that is signed by another key, and an
+  issuer that is not in the trust store are reported as *unknown* / *incomplete* — never as "not revoked". A
+  `revoked` entry is shown loudly and the operator still has to approve explicitly; the evidence is **not**
+  re-checked later, so a certificate revoked after approval stays in use until it is removed from the trust
+  store. **OCSP is not implemented**: it requires a network call to a responder URL, which this tool does not
+  make from a plant network, and `cryptography`'s OCSP client is not wired in. There is no CRL fetching,
+  no automatic CRL distribution-point lookup, no delta CRL and no path-length/name-constraint policy.
+* **OPC UA Part 6 ECC is not implemented by asyncua 2.1.0.** The selectable policies are `None`,
+  `Basic128Rsa15`, `Basic256`, `Basic256Sha256`, `Aes128_Sha256_RsaOaep` and `Aes256_Sha256_RsaPss`. An endpoint
+  that offers only `SecurityPolicy#ECC_nistP256` (or another Part 6 ECC policy, including the Brainpool and
+  Curve25519/448 variants) is reported **by name** with that reason, and `--policy ECC_nistP256` is refused with
+  the same explanation, instead of appearing as an unknown policy or a mysterious handshake failure. Supporting
+  ECC needs an asyncua release that implements it; this client does not hand-roll the secure channel.
 * **An exported log is the bounded table, not a recording.** *Export log…* (and `--output` on
   `opcua-monitor`/`opcua-events`) writes the rows a table currently holds — after *Keep rows* has already
   dropped older ones — as a versioned JSON document (`format`/`format_version`, endpoint, rows) or as CSV.

@@ -388,6 +388,43 @@ nothing and touches neither the trust store nor a session; `opcua-certificate` (
 call without a window. The confirmation text lives in `operator_text.client_certificate_confirmation` and states
 the unencrypted key, the missing CA and the fact that nothing is trusted.
 
+### Trust store, chains and revocation evidence
+
+The trust store (`config.TrustStore`, document **version 2**) keeps three kinds of public data, none of which is
+a secret:
+
+| Section | Meaning | Authorises a connection? |
+|---|---|---|
+| `entries` | server certificates an operator approved (fingerprint, subject, endpoint, PEM) | **yes**, by fingerprint |
+| `anchors` | CA certificates imported as chain anchors (subject, PEM) | **no** — only used to build a chain |
+| `crls` | certificate revocation lists an operator loaded (issuer, this/next update, PEM) | no — evidence only |
+
+Version-1 documents load unchanged (an entry without `pem` still authorises its fingerprint, it just cannot anchor
+a chain). `is_trusted()` only ever looks at `entries`; `add_anchor()` and `add_crl()` cannot make a certificate
+acceptable, which is the property that keeps "explicit approval" true.
+
+`opcua/certificate_chain.py::inspect_certificate_chain(der, trusted_pems=..., crl_pems=...)` returns a
+`models.CertificateChainReport` and is pure `cryptography` work: no session, no network, no OCSP.
+
+* **Chain.** It walks from the presented certificate to an approved fingerprint using only certificates from the
+  trust store (anchors first, then approved PEMs) and verifies each link with
+  `certificate.verify_directly_issued_by(issuer)` — signature plus "the issuer is a CA". Result states are
+  `directly-trusted`, `chained`, `self-signed`, `incomplete` (issuer unknown), `invalid` (a link does not verify,
+  a loop, or an expired link) and `unparseable`. It never invents an issuer and never fetches one, so a chain
+  with a missing intermediate is *incomplete*, not "probably fine".
+* **Revocation.** For every certificate except the anchor it takes the newest CRL whose issuer matches, verifies
+  the CRL signature with the issuing certificate's key, requires `nextUpdate` to be in the future, and looks up
+  the serial. Outcomes are `revoked`, `not-revoked`, `no-crl`, `issuer-unavailable`, `crl-expired` and
+  `crl-signature-invalid`; every outcome except `not-revoked` leaves the status **unknown**, never "good".
+* **Presentation.** `CertificateReviewDialog` renders `summary_text()` next to the fingerprint (and a loud
+  warning when revoked, or when the chain has problems); the CLI prints the same sentence when it refuses a
+  certificate and after `--trust-server-certificate`. Ad-hoc `--ca`/`--crl` files feed the same report without
+  being persisted; the **Trusted certificates…** dialog is where anchors and CRLs are kept.
+
+Part 6 ECC policies are listed in `security.PART6_ECC_POLICIES` **for reporting only**: asyncua 2.1.0 has no
+`SecurityPolicyEcc*` class, so the policy table stays RSA-only and an ECC endpoint or `--policy ECC_…` is refused
+with `security.unsupported_policy_note()` instead of surfacing as an unknown policy.
+
 ### Link loss and resumption
 
 `Client(..., auto_reconnect=settings.auto_reconnect)` enables asyncua's connection supervisor. What happens on

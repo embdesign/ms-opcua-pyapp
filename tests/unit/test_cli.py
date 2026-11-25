@@ -14,7 +14,13 @@ from opcua_explorer.config import NONE_POLICY_URI, TrustStore
 from opcua_explorer.defaults import DEFAULT_MAX_DEPENDENCIES, DEFAULT_MAX_NODES
 from opcua_explorer.models import EndpointInfo
 
-from ..support import make_certificate_der, sha256_of
+from ..support import (
+    certificate_pem,
+    make_ca_certificate,
+    make_certificate_der,
+    make_crl_pem,
+    sha256_of,
+)
 
 ENDPOINT = "opc.tcp://127.0.0.1:4840"
 SECURE_POLICY = "http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256"
@@ -302,3 +308,42 @@ async def test_a_policy_the_server_does_not_advertise_is_refused(tmp_path) -> No
             TrustStore(tmp_path / "trust.json"),
             cli.ProgressPrinter(io.StringIO(), quiet=True),
         )
+
+
+def test_an_ecc_policy_is_refused_with_the_reason() -> None:
+    with pytest.raises(cli.CliError) as excinfo:
+        cli._policy_uri("ECC_nistP256")
+
+    message = str(excinfo.value)
+    assert "Part 6 ECC" in message
+    assert "asyncua 2.1.0" in message
+
+
+def test_ca_and_crl_files_are_read_for_the_chain_report(tmp_path) -> None:
+    ca, ca_key = make_ca_certificate()
+    ca_path = tmp_path / "ca.pem"
+    ca_path.write_text(certificate_pem(ca), encoding="utf-8")
+    crl_path = tmp_path / "ca.crl.pem"
+    crl_path.write_text(make_crl_pem(ca, ca_key), encoding="utf-8")
+
+    args = _args("--ca", str(ca_path), "--crl", str(crl_path))
+
+    assert cli._chain_pems_from_args(args) == [certificate_pem(ca)]
+    assert cli._crl_pems_from_args(args)[0].startswith("-----BEGIN X509 CRL-----")
+
+
+def test_a_bad_ca_or_crl_file_is_a_usage_error(tmp_path) -> None:
+    bad = tmp_path / "bad.pem"
+    bad.write_text("not a certificate", encoding="utf-8")
+
+    with pytest.raises(cli.CliError) as ca_error:
+        cli._chain_pems_from_args(_args("--ca", str(bad)))
+    assert "does not contain an X.509 certificate" in str(ca_error.value)
+
+    with pytest.raises(cli.CliError) as crl_error:
+        cli._crl_pems_from_args(_args("--crl", str(bad)))
+    assert "not a certificate revocation list" in str(crl_error.value)
+
+    with pytest.raises(cli.CliError) as missing:
+        cli._chain_pems_from_args(_args("--ca", str(tmp_path / "missing.pem")))
+    assert "could not be read" in str(missing.value)

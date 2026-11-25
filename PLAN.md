@@ -8,7 +8,7 @@ covered by tests, including the device-independent sequence runner for operator-
 
 | Area | Delivered |
 |---|---|
-| Connection & security | Endpoint discovery, **FindServers directory lookup** (LDS/GDS or any server, optional application-URI filter, advertised URL adoption), policy/mode selection without downgrade, anonymous/username/certificate identity, client certificate & key, **local client-certificate creation** (self-signed or CSR, application URI as subjectAltName, unencrypted key with mode 600, never overwrites), and a local pre-connect check of the selected pair (expiry, application URI, key match) that warns instead of blocking, explicit server-certificate approval, trust-store management, timeouts, connection profiles (no secrets) |
+| Connection & security | Endpoint discovery, **FindServers directory lookup** (LDS/GDS or any server, optional application-URI filter, advertised URL adoption), policy/mode selection without downgrade, anonymous/username/certificate identity, client certificate & key, **local client-certificate creation** (self-signed or CSR, application URI as subjectAltName, unencrypted key with mode 600, never overwrites), and a local pre-connect check of the selected pair (expiry, application URI, key match) that warns instead of blocking, explicit server-certificate approval, trust-store management (approved certificates, **CA anchors** and **CRLs**), a local **chain and revocation report** shown at review time, timeouts, connection profiles (no secrets) |
 | Resilience | Automatic reconnect with exponential backoff (default on), explicit release on link loss when disabled, clear GUI states and diagnostics |
 | Address space | Lazy tree from Root/Objects or any NodeId with a browse filter (reference type, direction, include subtypes, `NodeClassMask`), attributes and references panel, explicit value read with `IndexRange`/`MaxAge`/`TimestampsToReturn`, **engineering units and value range** of the selected variable read from its `EngineeringUnits`/`EURange` properties, copy NodeId, search in a downloaded snapshot, session-local live-monitor markers |
 | Download & export | Bounded graph traversal with namespace filter, depth/node budget, concurrency/batch size, continuation-point handling, progress/cancel; explicit value/description switches and a coverage report of what is and is not in the snapshot; JSON, CSV and NodeSet2 XML |
@@ -68,8 +68,8 @@ Recent changes and verification history are in `HANDOFF.md`.
 
 ```bash
 uv sync
-uv run pytest -q                  # 925 passed, ~8–15 min
-uv run pytest tests/unit -q       # 680 passed, ~8 s
+uv run pytest -q                  # 955 passed, ~8–15 min
+uv run pytest tests/unit -q       # 696 passed, ~11 s
 uvx ruff check src tests scripts  # clean
 uv run mypy                       # clean; typing gate for the Qt/asyncua-free modules
 uv run opcua-explorer             # launch the GUI
@@ -97,6 +97,16 @@ Integration tests start in-process demo servers on free loopback ports; GUI test
   aid and an export always uses the unfiltered hierarchical traversal.
 - A value read's `IndexRange`, `MaxAge` and `TimestampsToReturn` are requests: the NumericRange is validated
   locally, but the server decides whether it slices, caches or returns the timestamps it was asked for.
+- **Trust is still a fingerprint decision; chains and CRLs are evidence.** `opcua/certificate_chain.py` reports
+  offline whether a presented certificate chains to a CA anchor in the trust store and whether a loaded CRL
+  lists it as revoked. It never accepts a certificate: only the approved fingerprint (or an explicit
+  `--trust-server-certificate` / dialog confirmation) does that, and an imported anchor is deliberately not an
+  approval. A missing, expired or wrongly signed CRL, and an issuer that is not in the trust store, are
+  reported as unknown/incomplete — never as "not revoked" — the evidence is not re-checked after approval, and
+  there is no CRL fetching, no delta CRL and no **OCSP** (a responder call the tool does not make).
+- **OPC UA Part 6 ECC cannot be selected.** asyncua 2.1.0 (pinned; it is also the newest release) implements
+  the RSA policies only, so an ECC-only endpoint is reported by policy name with that reason and `--policy`
+  refuses an ECC name the same way. The client does not implement its own secure channel.
 - Engineering units and the value range are the node's own `EngineeringUnits`/`EURange` **properties**, read once
   for the selected node (one Browse and one batched Read) and shown next to its value. Nothing is inferred, no
   unit conversion or scaling is applied, and a node that exposes neither shows neither; the properties are not
