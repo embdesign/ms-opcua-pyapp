@@ -10,6 +10,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **The History page can export the values it read.** The values of one `HistoryRead` could only be read off the
+  table or copied by hand, although `opcua-history` writes them as JSON/CSV. **Export values…** now writes the
+  values the table holds as the *same* versioned JSON document and the *same* CSV columns the command prints —
+  `exporters/history_log.py` owns both and `cli_history.py` now writes through it, so the tab and the command can
+  never describe the same read differently. The export is the result of that one read (the table's bound is the
+  export's bound); nothing is re-read from the server, and clearing the table disables the button.
 - **Copying rows out of the read-only tables.** `QTableWidget` copies nothing on Ctrl+C, so a selection of
   references could previously not be taken out of the app at all. The **Attributes** and **References** tables of the
   Address space page, the **Advertised endpoints** table of the Connection page and both tables of the **Server** page

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import csv
 import json
 import sys
 from typing import Any
@@ -40,6 +39,7 @@ from .cli import (
 from .config import TrustStore
 from .defaults import DEFAULT_HISTORY_MAX_VALUES, MAX_HISTORY_MAX_VALUES, MAX_HISTORY_UPDATE_ENTRIES
 from .errors import OpcUaExplorerError
+from .exporters.history_log import history_log_csv, history_log_document
 from .formatting import flatten_for_csv
 from .models import (
     HISTORY_AGGREGATES,
@@ -54,8 +54,6 @@ from .opcua.client_service import OpcUaService
 from .opcua.node_ids import normalise_node_id
 from .trend import build_trend_series, sparkline
 
-FORMAT = "opcua-history"
-FORMAT_VERSION = 1
 UPDATE_FORMAT = "opcua-history-update"
 
 
@@ -138,18 +136,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _write_csv(result: HistoryResult) -> None:
-    writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(["source_timestamp", "server_timestamp", "status", "variant_type", "value"])
-    for snapshot in result.values:
-        writer.writerow(
-            [
-                snapshot.source_timestamp or "",
-                snapshot.server_timestamp or "",
-                snapshot.status,
-                snapshot.variant_type or "",
-                flatten_for_csv(snapshot.value),
-            ]
-        )
+    # The one CSV writer, shared with the History tab's *Export values…* button.
+    sys.stdout.write(history_log_csv(result))
 
 
 def _update_config(args: argparse.Namespace) -> HistoryUpdateConfig | None:
@@ -214,7 +202,7 @@ def _print_result(
     if as_json:
         print(
             json.dumps(
-                {"format": FORMAT, "version": FORMAT_VERSION, "result": result.to_dict()},
+                history_log_document(result),
                 indent=2,
                 ensure_ascii=False,
                 default=str,

@@ -13,6 +13,8 @@ from opcua_explorer.models import (
     ConditionState,
     ConditionStateSnapshot,
     EventNotification,
+    HistoryResult,
+    ValueSnapshot,
 )
 from opcua_explorer.opcua.client_service import OpcUaService
 
@@ -174,6 +176,60 @@ def test_alarm_summary_table_renders_states_and_missing_ones(qapp) -> None:
         tab._append_event_row(condition, stored=False)
         tab._append_event_row(condition, stored=True)
         assert tab._condition_node_ids() == ["ns=2;s=PumpCondition"]
+    finally:
+        window.shutdown()
+        runner.run_until_complete(service.shutdown, timeout=8.0)
+        runner.stop()
+
+
+def test_history_values_export_as_the_same_document_the_cli_writes(qapp, tmp_path, monkeypatch) -> None:
+    """The export is the read result the table shows - no session, no second read."""
+    from PySide6.QtWidgets import QFileDialog
+
+    from opcua_explorer.exporters.history_log import HISTORY_COLUMNS
+
+    runner = AsyncRunner()
+    runner.start()
+    service = OpcUaService(trust_store=TrustStore(tmp_path / "trust.json"))
+    window = MainWindow(runner, service, AppSettings())
+    try:
+        tab = window.history_tab
+        window.show_tab(tab)
+        assert tab.export_btn.isEnabled() is False
+
+        tab._fill(
+            HistoryResult(
+                node_id="ns=2;s=Temperature",
+                historizing=True,
+                values=[
+                    ValueSnapshot(value=21.5, source_timestamp="2026-11-21T10:00:00.000Z"),
+                    ValueSnapshot(value=22.0, source_timestamp="2026-11-21T10:00:01.000Z"),
+                ],
+            )
+        )
+        qapp.processEvents()
+        assert tab.export_btn.isEnabled() is True
+
+        target = tmp_path / "history.csv"
+        monkeypatch.setattr(
+            QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), "CSV (*.csv)")
+        )
+        tab.export_btn.click()
+        deadline = time.monotonic() + 20
+        while "Exported" not in tab.status_label.text() and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.03)
+
+        assert target.exists(), tab.status_label.text()
+        rows = target.read_text(encoding="utf-8-sig").splitlines()
+        assert rows[0] == ",".join(HISTORY_COLUMNS)
+        assert len(rows) == 3  # header + the two values the table held
+        assert "Exported 2 value(s)" in tab.status_label.text()
+        # Exporting is a local file write: still no session.
+        assert service.is_connected is False
+        # An empty table has nothing to export.
+        tab.clear_btn.click()
+        assert tab.export_btn.isEnabled() is False
     finally:
         window.shutdown()
         runner.run_until_complete(service.shutdown, timeout=8.0)

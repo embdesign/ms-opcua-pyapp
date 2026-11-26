@@ -5,7 +5,9 @@ requires both From and To and the server may not support it. Updates: insert,
 replace or delete stored values on the same node, after a preview, an explicit
 confirmation and one send, followed by a read-back of the affected range. The
 values are shown as a table and - when they are single numbers - as a trend chart
-that plots what the server returned and nothing else.
+that plots what the server returned and nothing else. The values of that one read
+can be written out as the versioned JSON document or CSV the ``opcua-history``
+command prints, so an engineering record does not have to be copied by hand.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import json
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QDateTime, Qt
@@ -24,6 +27,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDateTimeEdit,
     QDoubleSpinBox,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -45,6 +49,7 @@ from ...defaults import (
     MAX_HISTORY_UPDATE_ENTRIES,
 )
 from ...errors import InvalidNodeIdError
+from ...exporters.history_log import write_history_log
 from ...formatting import flatten_for_csv
 from ...models import (
     HISTORY_AGGREGATES,
@@ -105,6 +110,9 @@ class HistoryTab(SessionTab):
         self._selection_provider = selection_provider
         self._busy = False
         self._closed = False
+        #: The result of the last HistoryRead (or update read-back) this page filled
+        #: the table from; exporting writes exactly this and never re-reads.
+        self._last_result: HistoryResult | None = None
 
         self._build_ui()
         self.set_connected(False)
@@ -169,6 +177,13 @@ class HistoryTab(SessionTab):
         self.read_btn.clicked.connect(self._on_read)
         self.clear_btn = QPushButton("Clear")
         self.clear_btn.clicked.connect(self._on_clear)
+        self.export_btn = QPushButton("Export values…")
+        self.export_btn.setToolTip(
+            "Write the values this table holds as the versioned JSON document or CSV the "
+            "opcua-history command prints; nothing is re-read from the server."
+        )
+        self.export_btn.clicked.connect(self._on_export_values)
+        self.export_btn.setEnabled(False)
         # Secondary read settings stay out of the working area; the toggle names
         # whatever is in effect, so a collapsed row can never be forgotten.
         self.options = OptionsRow("Options")
@@ -186,6 +201,7 @@ class HistoryTab(SessionTab):
         range_row.addSpacing(12)
         range_row.addWidget(self.read_btn)
         range_row.addWidget(self.clear_btn)
+        range_row.addWidget(self.export_btn)
         range_row.addStretch(1)
         layout.addLayout(range_row)
 
@@ -286,6 +302,7 @@ class HistoryTab(SessionTab):
             self._endpoint_url = str(getattr(connection, "endpoint_url", "") or "")
         if not connected:
             self._busy = False
+            self._last_result = None
             self.values_table.setRowCount(0)
             self.trend_chart.clear("Not connected. Read history to plot a trend.")
             self.summary_label.setText("No history read yet.")
@@ -482,6 +499,7 @@ class HistoryTab(SessionTab):
 
     def _fill(self, result: HistoryResult) -> None:
         table = self.values_table
+        self._last_result = result
         table.setRowCount(len(result.values))
         for row, snapshot in enumerate(result.values):
             value_text = flatten_for_csv(snapshot.value)
@@ -517,6 +535,8 @@ class HistoryTab(SessionTab):
                 f"Read {len(result.values)} value(s) in {result.duration_ms:.0f} ms "
                 f"({result.pages} page(s))."
             )
+        # The rows decide what can be exported, so the controls follow the fill.
+        self._update_controls()
 
     def _plot(self, result: HistoryResult) -> None:
         """Draw the numeric part of one result; nothing is invented for the rest."""
@@ -535,10 +555,49 @@ class HistoryTab(SessionTab):
         self.summary_label.setText(f"{result.summary_text()} {series.summary_text()}")
 
     def _on_clear(self) -> None:
+        self._last_result = None
         self.values_table.setRowCount(0)
         self.trend_chart.clear()
         self.summary_label.setText("No history read yet.")
+        self._update_controls()
         self._set_status("Cleared the local history table and trend.")
+
+    def _on_export_values(self) -> None:
+        """Write the values this table holds; nothing is re-read from the server."""
+        result = self._last_result
+        if result is None or not result.values:
+            self._set_status("There is no history value to export.", error=True)
+            return
+        path, selected = QFileDialog.getSaveFileName(
+            self,
+            "Export history values",
+            str(Path.home() / "opcua-history.json"),
+            "JSON document (*.json);;CSV (*.csv)",
+        )
+        if not path:
+            self._set_status("Exporting the history values was cancelled.")
+            return
+        if not Path(path).suffix:
+            path += ".csv" if "CSV" in selected else ".json"
+        count = len(result.values)
+        self._set_status(f"Writing {count} value(s) to {path}…")
+
+        def done(written: Any) -> None:
+            if self._closed:
+                return
+            self._set_status(
+                f"Exported {count} value(s) to {written}; the file is the result of that one read."
+            )
+
+        self._runner.submit_call(
+            write_history_log,
+            path,
+            result,
+            on_done=done,
+            on_error=lambda message: self._set_status(
+                f"Exporting the history values failed: {message}", error=True
+            ),
+        )
 
     # -- controls ----------------------------------------------------------
     def _options_summary(self) -> str:
@@ -570,6 +629,7 @@ class HistoryTab(SessionTab):
         self.interval_spin.setEnabled(connected and not self._busy and bool(self.aggregate_combo.currentData()))
         self.read_btn.setEnabled(connected and not self._busy)
         self.clear_btn.setEnabled(not self._busy)
+        self.export_btn.setEnabled(not self._busy and self.values_table.rowCount() > 0)
         self.update_action_combo.setEnabled(connected and not self._busy)
         self.update_entries_edit.setEnabled(connected and not self._busy and action != "delete")
         self.history_write_btn.setEnabled(connected and not self._busy)
