@@ -86,7 +86,8 @@ uv run python scripts/generate_example_comparison.py   # examples/sample-compari
   `--output` flags of `opcua-monitor`/`opcua-events` all write through `write_observation_log()`, which
   takes the rows it is given and never reads a server. `exporters/history_log.py` owns the history-read
   document and CSV columns (`format`/`version`, the exact shape `opcua-history` prints) and is the only
-  writer behind the History page's *Export values…*.
+  writer behind the History page's *Export values…*; `exporters/status_log.py` owns the `opcua-status`
+  document (JSON only, no CSV) and is the only writer behind the Server page's *Export snapshot…*.
 - Numeric defaults live once in `defaults.py`; do not re-introduce literals in models, project state or tabs.
 - Only `opcua/session_setup.py` constructs an `asyncua.Client`; one instance per session. The two
   session-less services (GetEndpoints discovery and the FindServers directory) use a short-lived client on a
@@ -274,7 +275,7 @@ uv run python scripts/generate_example_comparison.py   # examples/sample-compari
   files under `examples/` when their format changes.
 - Do not change persisted formats without a version bump: project files (`format`/`version`), report JSON,
   CSV columns, NodeSet2 output, sequence documents (`opcua-explorer-sequence` + `version`), the history log
-  (`opcua-history` + `version`). The project format is
+  (`opcua-history` + `version`), the status document (`opcua-status` + `version`). The project format is
   now **version 2** (a session stores the sequence document path, its inputs and `active_page`); version 1 files
   must keep loading, and a missing/unknown `active_page` falls back to the first page. Restoring a page is not a
   session restore: no project load may connect, subscribe or replay anything.

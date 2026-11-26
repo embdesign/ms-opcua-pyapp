@@ -78,7 +78,9 @@ Rules that keep the layers honest:
   `opcua-monitor`/`opcua-events`, so each log has exactly one document format.
   `exporters/history_log.py` owns the history-read document and its CSV columns (`format`/`version`, exactly
   what `opcua-history` prints), shared by the **History** page's *Export values…* button and that command, so
-  one read can never be described two ways.
+  one read can never be described two ways. `exporters/status_log.py` does the same for the one
+  `ServerStatusSnapshot` (`format`/`version`, the `opcua-status` document; JSON only, because a snapshot is a
+  nested document rather than a row table).
 * Only `opcua/session_setup.py` constructs an `asyncua.Client` — one instance per session; `OpcUaService`
   owns the resulting state and delegates discovery/connect to that module.
 * `gui/session_workspace.py` owns one service and its ten pages, orders them by the on-site workflow

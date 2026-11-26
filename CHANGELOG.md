@@ -10,6 +10,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **The Server page can export its snapshot.** The one read-only `ServerStatus`/`ServerDiagnostics` snapshot the
+  page shows was copy-only. **Export snapshot…** now writes it as the *same* versioned JSON document
+  `opcua-status --json` prints — `exporters/status_log.py` owns it and `cli_status.py` now writes through it.
+  JSON only, because a snapshot is a nested document (counters, capability limits, the not-provided and
+  unavailable maps) rather than a row table, so it has exactly one representation. Nothing is re-read from the
+  server, and a disconnect drops the snapshot and disables the button.
 - **The History page can export the values it read.** The values of one `HistoryRead` could only be read off the
   table or copied by hand, although `opcua-history` writes them as JSON/CSV. **Export values…** now writes the
   values the table holds as the *same* versioned JSON document and the *same* CSV columns the command prints —
