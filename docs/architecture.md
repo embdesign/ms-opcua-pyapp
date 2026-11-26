@@ -344,7 +344,7 @@ targets are restored as pending rows, and `TestsState` has no `allow_writes` fie
 
 ```
 1. Discover  → temporary SecurityPolicy#None channel: socket → Hello → OpenSecureChannel → GetEndpoints
-               (channel-level service, no session, no trust decision involved)
+               (channel-level service, no session, no trust decision involved, no client certificate or identity)
 2. Select    → select_endpoint(endpoints, policy_uri, mode)  ← raises if not advertised
 3. Approve   → SHA-256 of endpoint.ServerCertificate shown to the operator
                (GUI) untrusted → review dialog; changed → new review; trusted → proceed
@@ -356,6 +356,18 @@ targets are restored as pending rows, and `TestsState` has no `allow_writes` fie
 `set_security(..., server_certificate=None)` is deliberately avoided: asyncua would then fetch and install the
 server certificate itself, bypassing the approval step. Passing the approved DER bytes is the only path that
 skips that fetch (verified in `asyncua/client/client.py`).
+
+Step 1 also owns the *display* of the list: the table only ever shows the answer of one **Discover endpoints**
+press. `_start_discovery()` withdraws the previous rows through `_clear_endpoints()` before the request is sent,
+so a failing discovery ends with an empty table and a hint naming the URL it tried instead of another server's
+rows; a cancellation does the same with its own hint, and a live session keeps its diagnostics (only the
+discovery view is refreshed). Rows are therefore never read as a statement about a URL that was not asked.
+Its pre-send check is deliberately credential-free (`validate(require_server_certificate=False,
+require_client_credentials=False)`): a client certificate, a key and an identity belong to *connecting* with a
+secure pair, not to reading the list, so selecting a secure row never turns the next Discover press into a
+certificate error. **Connect** keeps the full check.
+`OpcUaService.connect()` guards the network side independently (it rediscovers whenever the cached discovery
+names another URL), so the display rule changes no network behaviour.
 
 ### Client certificate creation (local, no session)
 

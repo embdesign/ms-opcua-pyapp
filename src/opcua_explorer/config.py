@@ -548,11 +548,19 @@ class ConnectionSettings:
     def is_secure(self) -> bool:
         return self.security_mode not in ("None", "Invalid") and self.security_policy_uri != NONE_POLICY_URI
 
-    def validate(self, *, require_server_certificate: bool = True) -> list[str]:
+    def validate(
+        self,
+        *,
+        require_server_certificate: bool = True,
+        require_client_credentials: bool = True,
+    ) -> list[str]:
         """Return a list of human-readable configuration problems.
 
-        ``require_server_certificate=False`` is used before endpoint discovery,
-        when the certificate to approve is not known yet.
+        ``require_server_certificate=False`` is used before endpoint discovery, when
+        the certificate to approve is not known yet. ``require_client_credentials=False``
+        belongs to the same step: GetEndpoints runs on a temporary SecurityPolicy#None
+        channel, so reading the advertised list needs no client certificate, no key and
+        no identity - only *connecting* with a secure policy does.
         """
         problems: list[str] = []
         if not self.endpoint_url.lower().startswith(("opc.tcp://", "opc.https://", "opc.wss://", "https://")):
@@ -563,19 +571,20 @@ class ConnectionSettings:
             problems.append("SecurityPolicy None requires MessageSecurityMode None.")
         if self.security_policy_uri != NONE_POLICY_URI and self.security_mode == "None":
             problems.append("A secure security policy cannot be combined with MessageSecurityMode None.")
-        if self.is_secure:
+        if self.is_secure and require_client_credentials:
             if not self.client_certificate_path:
                 problems.append("A secure connection requires a client certificate (.der or .pem).")
             if not self.client_private_key_path:
                 problems.append("A secure connection requires a client private key (.pem).")
-            if require_server_certificate and self.server_certificate_der is None:
-                problems.append("The server certificate must be reviewed and approved before connecting.")
-        if self.auth_mode == "username" and not self.username:
-            problems.append("Username authentication requires a user name.")
-        if self.auth_mode == "certificate" and (
-            not self.client_certificate_path or not self.client_private_key_path
-        ):
-            problems.append("Certificate authentication requires a client certificate and private key.")
+        if self.is_secure and require_server_certificate and self.server_certificate_der is None:
+            problems.append("The server certificate must be reviewed and approved before connecting.")
+        if require_client_credentials:
+            if self.auth_mode == "username" and not self.username:
+                problems.append("Username authentication requires a user name.")
+            if self.auth_mode == "certificate" and (
+                not self.client_certificate_path or not self.client_private_key_path
+            ):
+                problems.append("Certificate authentication requires a client certificate and private key.")
         if self.connect_timeout <= 0 or self.request_timeout <= 0:
             problems.append("Timeouts must be greater than zero.")
         return problems

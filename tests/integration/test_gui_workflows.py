@@ -1,9 +1,10 @@
-"""Headless GUI workflows: connect/download, tests tab, NodeSet2 export, guarded write."""
+"""Headless GUI workflows: connect/download, tests tab, NodeSet2 export, guarded write, endpoint list."""
 
 from __future__ import annotations
 
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtWidgets import QFileDialog, QMessageBox
@@ -13,7 +14,7 @@ from opcua_explorer.gui.async_runner import AsyncRunner
 from opcua_explorer.gui.main_window import MainWindow
 from opcua_explorer.opcua.client_service import OpcUaService
 
-from .gui_support import connect_window, free_port, start_demo_server, stop_demo_server
+from .gui_support import connect_window, free_port, start_demo_server, stop_demo_server, wait_for_port
 
 
 def test_connect_browse_and_download_through_the_tabs(qapp, tmp_path) -> None:
@@ -60,6 +61,123 @@ def test_connect_browse_and_download_through_the_tabs(qapp, tmp_path) -> None:
         assert "NOT included:   variable values" in coverage
         assert "max_nodes" in coverage
         assert "NodeSet2" in coverage
+    finally:
+        window.shutdown()
+        runner.run_until_complete(service.shutdown, timeout=8.0)
+        runner.stop()
+        stop_demo_server(server)
+
+
+def test_discover_replaces_the_endpoint_list_with_its_own_answer(qapp, tmp_path) -> None:
+    """A new Discover press withdraws the old rows; a failure leaves none behind."""
+    port = free_port()
+    server = start_demo_server(port)
+    runner = AsyncRunner()
+    runner.start()
+    service = OpcUaService(trust_store=TrustStore(tmp_path / "trust.json"))
+    window = MainWindow(runner, service, AppSettings())
+    tab = window.connection_tab
+    try:
+        tab.connect_timeout_spin.setValue(2.0)
+        tab.request_timeout_spin.setValue(2.0)
+        wait_for_port(port)
+        tab.url_edit.setText(f"opc.tcp://127.0.0.1:{port}")
+        tab._on_discover()
+        deadline = time.monotonic() + 45
+        while tab.endpoints_table.rowCount() == 0 and tab.status_chip.text() == "Discovering endpoints…":
+            assert time.monotonic() < deadline, tab.error_label.text()
+            qapp.processEvents()
+            time.sleep(0.03)
+        assert tab.endpoints_table.rowCount() > 0, tab.error_label.text()
+        assert "Advertised" in tab.diagnostics_view.toPlainText()
+
+        # The next Discover press withdraws those rows while the new endpoint is asked,
+        # and its failure leaves an empty table that names the URL it tried.
+        dead_port = free_port()
+        tab.url_edit.setText(f"opc.tcp://127.0.0.1:{dead_port}")
+        tab._on_discover()
+        assert tab.endpoints_table.rowCount() == 0
+        assert tab._discovery is None
+        assert str(dead_port) in tab.endpoints_hint.text()
+        deadline = time.monotonic() + 45
+        while tab.status_chip.text() != "Error":
+            assert time.monotonic() < deadline, tab.status_chip.text()
+            qapp.processEvents()
+            time.sleep(0.03)
+        assert tab.endpoints_table.rowCount() == 0
+        assert str(dead_port) in tab.endpoints_hint.text()
+        assert "no advertised endpoints" in tab.endpoints_hint.text().lower()
+        assert "Advertised" not in tab.diagnostics_view.toPlainText()
+
+        # Discovery never opens a session: the client is still disconnected.
+        assert service.is_connected is False
+
+        # Cancel is the other way a discovery ends: the tab restores itself, because
+        # the runner drops the callbacks of the cancelled task.
+        tab._handle = SimpleNamespace(cancel=lambda: None)
+        tab._on_cancel()
+        assert tab.status_chip.text() == "Cancelled"
+        assert tab.discover_btn.isEnabled() is True
+        assert tab.cancel_btn.isEnabled() is False
+        assert "cancelled" in tab.endpoints_hint.text().lower()
+
+        # A live session keeps its own status and diagnostics when a discovery fails.
+        connect_window(window, port, qapp)
+        assert tab.endpoints_table.rowCount() > 0
+        tab.url_edit.setText(f"opc.tcp://127.0.0.1:{dead_port}")
+        tab._on_discover()
+        deadline = time.monotonic() + 45
+        while tab.status_chip.text() == "Discovering endpoints…":
+            assert time.monotonic() < deadline, tab.status_chip.text()
+            qapp.processEvents()
+            time.sleep(0.03)
+        assert tab.endpoints_table.rowCount() == 0
+        assert service.is_connected is True
+        assert "Session timeout" in tab.diagnostics_view.toPlainText()
+    finally:
+        window.shutdown()
+        runner.run_until_complete(service.shutdown, timeout=8.0)
+        runner.stop()
+        stop_demo_server(server)
+
+
+def test_discovery_needs_no_client_certificate_but_connect_does(qapp, tmp_path) -> None:
+    """Reading the list is certificate-free; connecting with a secure pair is not."""
+    port = free_port()
+    server = start_demo_server(port)
+    runner = AsyncRunner()
+    runner.start()
+    service = OpcUaService(trust_store=TrustStore(tmp_path / "trust.json"))
+    window = MainWindow(runner, service, AppSettings())
+    tab = window.connection_tab
+    try:
+        tab.connect_timeout_spin.setValue(2.0)
+        tab.request_timeout_spin.setValue(2.0)
+        wait_for_port(port)
+        tab.url_edit.setText(f"opc.tcp://127.0.0.1:{port}")
+        # The state a click on a secure endpoint row produces: policy + mode, no certificate.
+        policy_index = tab.policy_combo.findData("http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256")
+        assert policy_index >= 0
+        tab.policy_combo.setCurrentIndex(policy_index)
+        tab._sync_security_controls()
+        assert tab.mode_combo.currentData() == "SignAndEncrypt"
+        assert tab.cert_edit.text() == ""
+
+        # GetEndpoints is a SecurityPolicy#None read: the list arrives without credentials.
+        tab._on_discover()
+        deadline = time.monotonic() + 45
+        while tab.endpoints_table.rowCount() == 0 and tab.status_chip.text() == "Discovering endpoints…":
+            assert time.monotonic() < deadline, tab.error_label.text()
+            qapp.processEvents()
+            time.sleep(0.03)
+        assert tab.endpoints_table.rowCount() > 0, tab.error_label.text()
+        assert "client certificate" not in tab.error_label.text().lower()
+
+        # Connecting with that pair is where the certificate belongs.
+        tab._on_connect()
+        assert tab.status_chip.text() == "Error"
+        assert "client certificate" in tab.error_label.text().lower()
+        assert service.is_connected is False
     finally:
         window.shutdown()
         runner.run_until_complete(service.shutdown, timeout=8.0)

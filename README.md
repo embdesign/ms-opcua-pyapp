@@ -144,7 +144,10 @@ uv run opcua-explorer
 ```
 
 1. **Connection** tab: endpoint `opc.tcp://127.0.0.1:4840` → **Discover endpoints**. The table lists what the
-   server actually advertises (security policy, mode, identity tokens, certificate fingerprint).
+   server actually advertises (security policy, mode, identity tokens, certificate fingerprint). The table is the
+   answer of that button only: pressing it withdraws the previous rows while the new endpoint is asked, and a
+   discovery that fails leaves an empty table whose hint names the URL it tried instead of another server's
+   endpoints.
    **Find servers…** asks a discovery endpoint which applications it knows (the demo server lists itself); select
    an entry and **Use selected URL** to put its advertised endpoint into the URL field. It is a plain FindServers
    call on a temporary unencrypted channel — no session and no certificate decision.
@@ -266,6 +269,8 @@ Start with `--no-username` to disable username authentication.
 * **No silent downgrade.** The policy/mode pair you select must be advertised by the server. If it is not, the
   connection fails with the list of advertised combinations. Discovery always uses `SecurityPolicy#None`
   because `GetEndpoints` is a channel-level service; the session itself then uses exactly the chosen endpoint.
+  For the same reason **Discover endpoints never needs a client certificate, a key or an identity** — only
+  **Connect** with a secure policy pair does, so a secure row can be inspected before the certificate exists.
 * **Explicit certificate approval.** For a secure endpoint the server certificate is parsed locally and its
   SHA-256 fingerprint is shown. Nothing connects until you tick "I verified this fingerprint out-of-band".
   Approved fingerprints are stored in the trust store; a **changed** certificate triggers a new review.

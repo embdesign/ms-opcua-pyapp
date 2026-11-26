@@ -159,6 +159,11 @@ def test_validate_requires_certificate_for_secure_mode() -> None:
     discovery_problems = settings.validate(require_server_certificate=False)
     assert not any("approved" in problem for problem in discovery_problems)
 
+    # Reading the endpoint list is a SecurityPolicy#None channel-level read: neither a
+    # client certificate nor its key is needed until a session is opened.
+    listing_problems = settings.validate(require_server_certificate=False, require_client_credentials=False)
+    assert listing_problems == []
+
 
 def test_validate_rejects_inconsistent_security_combinations() -> None:
     assert any(
@@ -181,6 +186,9 @@ def test_validate_identity_rules() -> None:
 
     certificate = ConnectionSettings(endpoint_url="opc.tcp://x", auth_mode="certificate")
     assert any("certificate authentication" in problem.lower() for problem in certificate.validate())
+
+    # Discovery does not authenticate, so the identity rules do not apply to it.
+    assert certificate.validate(require_server_certificate=False, require_client_credentials=False) == []
 
 
 def test_validate_timeouts_and_url() -> None:

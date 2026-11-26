@@ -767,7 +767,11 @@ class ConnectionTab(QWidget):
         self, *, connect_after: bool, settings: ConnectionSettings | None = None
     ) -> None:
         settings = settings or self._collect_settings()
-        problems = settings.validate(require_server_certificate=False)
+        # GetEndpoints is a channel-level read on SecurityPolicy#None: a client
+        # certificate, a key or an identity is needed to *connect*, never to look
+        # at the list. Validating them here made a read-only Discover press fail
+        # right after a secure endpoint row had been selected.
+        problems = settings.validate(require_server_certificate=False, require_client_credentials=False)
         if problems:
             self._show_error(" ".join(problems))
             return
@@ -775,6 +779,10 @@ class ConnectionTab(QWidget):
         self._pending = settings
         self._connect_after_discovery = connect_after
         self._set_busy(True, "Discovering endpoints…")
+        # The table only ever shows the answer of one request: withdraw what the
+        # previous one listed while this endpoint is asked, so a failed attempt
+        # cannot leave another server's rows standing under this URL.
+        self._clear_endpoints(f"Reading the advertised endpoints of {settings.endpoint_url}…")
         self._handle = self._runner.submit(
             lambda: self._service.discover(
                 settings.endpoint_url,
@@ -782,7 +790,7 @@ class ConnectionTab(QWidget):
                 connect_timeout=settings.connect_timeout,
             ),
             on_done=self._on_discovered,
-            on_error=self._on_error,
+            on_error=self._on_discovery_error,
         )
 
     def _on_discovered(self, discovery: DiscoveryResult) -> None:
@@ -798,6 +806,25 @@ class ConnectionTab(QWidget):
         set_chip_state(self.status_chip, "disconnected")
         self.status_chip.setText(f"{len(discovery.endpoints)} endpoint(s) discovered")
         self._render_diagnostics(discovery=discovery)
+
+    def _on_discovery_error(self, message: str) -> None:
+        """A failed discovery leaves no list behind, only a statement about this URL."""
+        attempted = self._pending.endpoint_url if self._pending is not None else self.url_edit.text().strip()
+        self._clear_endpoints(
+            f"Discovery failed; no advertised endpoints are known for {attempted or 'this endpoint'}."
+        )
+        self._on_error(message)
+
+    def _clear_endpoints(self, hint: str) -> None:
+        """Withdraw the advertised endpoints; ``hint`` says what is known instead."""
+        self._discovery = None
+        table = self.endpoints_table
+        table.blockSignals(True)
+        table.setRowCount(0)
+        table.blockSignals(False)
+        self.endpoints_hint.setText(hint)
+        # A live session keeps its diagnostics: only the discovery view is withdrawn.
+        self._refresh_diagnostics()
 
     def _continue_connect(self, discovery: DiscoveryResult) -> None:
         settings = self._pending
@@ -914,6 +941,17 @@ class ConnectionTab(QWidget):
             _logger.info("Cancelling the current connection operation")
             self._handle.cancel()
             self._handle = None
+            # The runner drops the callbacks of a cancelled task, so nothing else will
+            # arrive for this request: the tab restores its own idle state.
+            if not self._connect_after_discovery:
+                self._clear_endpoints("Discovery cancelled; no advertised endpoints are shown.")
+            self._set_busy_controls_idle()
+            self._set_connected_ui(self._service.is_connected)
+            if self._service.is_connected:
+                self.status_chip.setText(self._connected_chip_text())
+            else:
+                set_chip_state(self.status_chip, "disconnected")
+                self.status_chip.setText("Cancelled")
 
     def _on_error(self, message: str) -> None:
         _logger.warning("Connection error: %s", message)

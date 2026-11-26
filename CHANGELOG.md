@@ -223,6 +223,26 @@ ile the filter is active
 
 ### Fixed
 
+- **Discover endpoints no longer asks for a client certificate.** The tab validated the collected settings with
+  `require_server_certificate=False`, which still demanded a client certificate and key, so after clicking a
+  *secure* row of the endpoint table (a read-only action that only copies the policy/mode) the next **Discover
+  endpoints** press failed with *A secure connection requires a client certificate* — although `GetEndpoints` runs
+  on a temporary `SecurityPolicy#None` channel and needs neither certificate, key nor identity.
+  `ConnectionSettings.validate()` now takes `require_client_credentials` (default `True`), `_start_discovery()`
+  uses `require_server_certificate=False, require_client_credentials=False`, and **Connect** keeps the strict
+  check. Test: `test_gui_workflows.py::test_discovery_needs_no_client_certificate_but_connect_does`.
+- **The advertised-endpoint list no longer outlives the request that produced it.** Discovering
+  `opc.tcp://a:4840` and then discovering `opc.tcp://b:4840`, which did not answer, used to leave A's rows in the
+  *Advertised endpoints* table under the *Error* chip — a policy, mode, security level and certificate
+  fingerprint of a server that was never asked for B. A **Discover endpoints** press now withdraws the previous
+  rows while the new endpoint is asked (the hint says which URL is being read), a success fills the table, and a
+  failure leaves it empty with a hint naming the URL it tried. Clicking a row can therefore never set the
+  policy/mode from another server's list. A live session keeps its diagnostics (only the discovery view is
+  cleared) and cancelled discovery has its own hint. Test:
+  `test_gui_workflows.py::test_discover_replaces_the_endpoint_list_with_its_own_answer`.
+- **Cancel on the Connection page restores the idle state.** The runner drops the callbacks of a cancelled task,
+  and the tab never observed the cancellation signal, so a cancelled discovery or connect left the status chip on
+  "Discovering endpoints…" with the buttons disabled until another operation was started.
 - **Attribute reads that were thrown away are kept.** `Executable`/`UserExecutable` were read for every
   method and then dropped because `NodeRecord` had no field for them; any device attribute read for the
   details panel had the same fate. `apply_attributes_to_record` now stores every attribute without a
