@@ -21,9 +21,9 @@ Read this before changing code. It records only facts verified in this tree.
 
 ```bash
 uv sync                                   # create .venv + dev group (use --reinstall after moving the folder)
-uv run pytest -q                           # full suite, 955 passed (≈8–15 min depending on host load)
+uv run pytest -q                           # full suite, 976 passed (≈8–15 min depending on host load)
 uv run pytest -n auto --dist loadscope     # same suite in parallel (module-scoped qapp stays on one worker)
-uv run pytest tests/unit -q                # fast subset, 696 passed, ~11 s
+uv run pytest tests/unit -q                # fast subset, 719 passed, ~11 s
 uvx ruff check src tests scripts           # clean; config lives in pyproject.toml
 uv run mypy                                # typing gate for the pure modules ([tool.mypy] in pyproject)
 uv run opcua-explorer                      # launch the GUI
@@ -65,7 +65,7 @@ uv run python scripts/generate_example_comparison.py   # examples/sample-compari
 - GUI tests run headless (`QT_QPA_PLATFORM=offscreen`) and are split by concern (`test_gui_smoke`,
   `test_gui_workflows`, `test_gui_monitor`, `test_gui_events`, `test_gui_server`, `test_gui_history`,
   `test_gui_write`, `test_gui_directory`, `test_gui_read_options`, `test_gui_browse_filters`,
-  `test_gui_connection_states`, `test_gui_project`, `test_gui_compare`, `test_gui_sequences`;
+  `test_gui_table_copy`, `test_gui_connection_states`, `test_gui_project`, `test_gui_compare`, `test_gui_sequences`;
   `test_pyside_stability` guards the Qt pin). Shared helpers live in `tests/integration/gui_support.py`; the
   module-scoped `qapp` fixture lives in `tests/integration/conftest.py` and closes/deletes top-level widgets after
   each module. Do not remove that cleanup.
@@ -118,10 +118,20 @@ uv run python scripts/generate_example_comparison.py   # examples/sample-compari
   branch that is loaded later (`Search downloaded nodes…`/Find stays the whole-address-space path); and
   the Connection page's **recent-endpoint picker** (`AppSettings.recent_endpoints`/`remember_endpoint`)
   only fills the URL field — selecting an entry never discovers, connects or sends anything.
+- **One clipboard path for tables.** Copying rows out of a read-only table/tree goes through
+  `gui/table_clipboard.py` (`install_copy_support`, `copy_selection`, `copy_all_rows`) and the shape through
+  `formatting.format_table_text()`; do not call `QGuiApplication.clipboard().setText()` with hand-built TSV in a
+  tab, and do not add a second copy shortcut. The shortcut is `WidgetWithChildrenShortcut`, so it only fires while
+  the view holds the focus, and an empty selection leaves the clipboard untouched.
 - The shared **Compare** tab (`gui/tabs/compare_tab.py`) owns no client and no subscription: it downloads
   through the two selected sessions' `OpcUaService` and calls `compare_address_spaces()`. Keep it read-only and
   do not add a second comparison implementation — GUI and `opcua-compare` share the config, the comparison and
   the report writers.
+- Saved comparison sides go through **one** dispatcher, `exporters/__init__.py::load_snapshot_file()`
+  (`.json` → `json_loader`, `.xml` → `nodeset2_loader`, anything else refused). `exporters/nodeset2_loader.py` is
+  the only NodeSet2 *reader* (Qt- and asyncua-free, `xml.etree` only, DOCTYPE refused); NodeSet2 *export* stays in
+  `opcua/nodeset2.py` because it needs a session. A file side is a model: never populate `device_attributes`, never
+  invent timestamps or an endpoint, and keep the UANodeSet schema defaults explicit (`VARIABLE_SCHEMA_DEFAULTS`).
 - Shared value/name conversions live in `opcua/ua_names.py`; do not add another local copy of
   `node_class_name` / `status_name` / `variant_type_name`.
 - Snapshots stay two-tiered: `NodeRecord` models the data model, and

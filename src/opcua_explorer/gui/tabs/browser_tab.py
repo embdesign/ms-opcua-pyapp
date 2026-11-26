@@ -52,6 +52,7 @@ from ...opcua.browse import parse_node_id
 from ...opcua.client_service import OpcUaService
 from ..async_runner import AsyncRunner
 from ..tab_notice import TabNotice
+from ..table_clipboard import install_copy_support
 from ..theme import ACCENT, mono_font
 from .base import SessionTab
 
@@ -259,11 +260,14 @@ class BrowserTab(SessionTab):
         self.attributes_table.setHorizontalHeaderLabels(["Attribute", "Value", "Status"])
         self.attributes_table.verticalHeader().setVisible(False)
         self.attributes_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.attributes_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.attributes_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.attributes_table.setAlternatingRowColors(True)
         self.attributes_table.setWordWrap(True)
         self.attributes_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.attributes_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.attributes_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        install_copy_support(self.attributes_table, on_copied=self._on_table_copied)
         self.details_tabs.addTab(self.attributes_table, "Attributes")
 
         self.references_table = QTableWidget(0, 5)
@@ -272,9 +276,12 @@ class BrowserTab(SessionTab):
         )
         self.references_table.verticalHeader().setVisible(False)
         self.references_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.references_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.references_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.references_table.setAlternatingRowColors(True)
         self.references_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.references_table.doubleClicked.connect(self._on_reference_activated)
+        install_copy_support(self.references_table, on_copied=self._on_table_copied)
         self.details_tabs.addTab(self.references_table, "References")
 
         value_page = QWidget()
@@ -912,6 +919,12 @@ class BrowserTab(SessionTab):
         self._set_status(f"Match {self._match_index + 1} of {len(self._matches)}: {node_id}")
 
     # -- actions -----------------------------------------------------------
+    def _on_table_copied(self, rows: int, columns: int) -> None:
+        if rows:
+            self._set_status(f"Copied {rows} row(s) × {columns} column(s) to the clipboard as tab-separated text.")
+        else:
+            self._set_status("Nothing selected to copy.")
+
     def _on_copy_node_id(self) -> None:
         node_id = self._current_node_id
         if not node_id:

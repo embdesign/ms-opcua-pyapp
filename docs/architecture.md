@@ -596,6 +596,39 @@ under another root), so a comparison of two identical devices normally carries e
 from a JSON export (`exporters/json_loader.py`), which restores the download's `limits_hit` flags so a truncated
 document is reported as partial rather than as "nodes missing on the other side".
 
+### A NodeSet2 model file as a comparison side
+
+`exporters/nodeset2_loader.py` is the reader for the format `opcua/nodeset2.py` writes, so a device can be
+compared with the model its vendor published. Both front ends reach it through **one** dispatcher,
+`exporters/__init__.py::load_snapshot_file()` — `.xml` → `nodeset2_loader`, `.json` → `json_loader`, anything
+else refused — which is what keeps the Compare tab and `opcua-compare` from growing two file modes each.
+
+What it reads, and why:
+
+* Every node element of the UANodeSet schema (`UAObject`, `UAVariable`, `UAMethod`, the three type elements,
+  `UADataType`, `UAReferenceType`, `UAView`) mapped onto `NodeRecord`, plus the attributes the comparison uses:
+  `DataType` (with `Aliases` resolved), `ValueRank`, `ArrayDimensions`, `AccessLevel`/`UserAccessLevel`
+  (decoded to names with the Part 3 bit positions), `DisplayName`, `Description`, and `HasTypeDefinition`.
+* `namespace_uri` follows the download convention — the URI of the **NodeId's** namespace — while
+  `browse_name_namespace_index` stays with the BrowseName. `qualified_key()` then matches a file node against a
+  session node even though a NodeSet2 file renumbers its namespaces (`ns=1` in the file is `ns=2` in the demo).
+* References are normalised to forward edges exactly like the traversal does, and named from the file's own
+  `Aliases`, then its reference-type nodes, then `STANDARD_REFERENCE_TYPES`.
+* **Schema defaults.** The UANodeSet XSD gives `ValueRank` -1 and `AccessLevel`/`UserAccessLevel` 1 as defaults,
+  and both the schema and asyncua's writer leave the default out of the document, so an absent attribute is read
+  as that default (`VARIABLE_SCHEMA_DEFAULTS`) rather than as "unknown". A file cannot express "no access at
+  all" (asyncua collapses 0 and 1 when writing); the live side still reports it, and the comparison shows it as a
+  difference instead of hiding it.
+* **Values** are decoded for the built-in scalars and their 1-D arrays into the same JSON-safe shapes as
+  `opcua/serialize.py` (a `DateTime` becomes `{"$type": "DateTime", "iso": …}`, a `ByteString` carries base64),
+  so the same value compares equal on both sides. Structures, `ExtensionObject` bodies and `StatusCode` values are
+  **not** decoded: the node has no value and the snapshot's `limitations` count them, which the CLI prints.
+* A file side is a model: `device_attributes` stays empty (the `device` tolerance then says "not compared"),
+  and there is no timestamp, no connection and no inaccessible-node list to invent.
+* `load_nodeset2()` parses with `xml.etree` only (no asyncua, no Qt) and refuses a document with a
+  `DOCTYPE`/entity declaration before parsing it — NodeSet2 never needs one, and vendor files are not trusted
+  input. A malformed or empty file raises `ExportError` with the reason.
+
 ## 9. Delivered scope and test-suite policy
 
 Connection/security, event subscriptions with the one guarded condition acknowledgement and one unguarded

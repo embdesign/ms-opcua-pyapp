@@ -454,6 +454,21 @@ UaSession.read(ua.ReadParameters)          -> list[ua.DataValue]
 * A Good service result is not proof of effect: the project always reads the value back and compares it, and
   reports a differing read-back as a failure.
 
+## NodeSet2 import (verified 2026-11-25)
+
+* The `UANodeSet` schema (`http://opcfoundation.org/UA/2011/03/UANodeSet.xsd`) gives defaults for the attributes
+  a comparison needs: `ValueRank` = **-1** and `AccessLevel` / `UserAccessLevel` = **1** (`CurrentRead`). An
+  absent attribute therefore means that value, not "unknown".
+* asyncua's `XmlExporter` omits exactly those defaults: `ValueRank` is only written when it is `!= -1`, and
+  `AccessLevel`/`UserAccessLevel` only when they are neither `0` nor `CurrentRead`. Consequence: an
+  asyncua-written file cannot express an access level of 0 (it collapses 0 and 1), so the loader reads 1 for an
+  absent attribute and the live side remains the authority on `0`.
+* Values are written as `uax:` elements (`<uax:Double>`, `<uax:ListOfDouble>`, `<uax:ExtensionObject>` …) in
+  `http://opcfoundation.org/UA/2008/02/Types.xsd`; the file also carries an `<Aliases>` block, so
+  `DataType="Double"` and `ReferenceType="HasProperty"` must be resolved before they are NodeIds.
+* `xml.etree.ElementTree` does not resolve external entities, but it does expand internal ones, so the loader
+  refuses any document containing `<!DOCTYPE` or `<!ENTITY` rather than relying on parser defaults.
+
 ## NodeSet2 export
 
 Verified against `asyncua/common/xmlexporter.py` and `asyncua/common/xmlparser.py`:

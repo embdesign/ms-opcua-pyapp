@@ -65,7 +65,7 @@ from .defaults import (
     DEFAULT_MAX_COMPARISON_DIFFERENCES,
 )
 from .errors import OpcUaExplorerError
-from .exporters import load_json_snapshot
+from .exporters import load_snapshot_file
 from .models import AddressSpace, TraversalConfig, TraversalProgress
 from .opcua.client_service import OpcUaService
 from .reporting import write_comparison_html, write_comparison_json
@@ -105,12 +105,15 @@ def build_parser() -> argparse.ArgumentParser:
             "      --node ns=2;s=MyDevice --json diff.json --report diff.html\n"
             "  opcua-compare --reference-file old-device.json --candidate opc.tcp://new:4840\n"
             "  opcua-compare --reference-file old.json --candidate-file new.json   # offline\n"
+            "  opcua-compare --reference-file model.NodeSet2.xml --candidate opc.tcp://new:4840\n"
             "  opcua-compare --reference opc.tcp://old:4840 --candidate opc.tcp://new:4840 \\\n"
             "      --compare-reference-names --ignore i=2258 --compare-value ns=2;s=Setpoint\n"
             "\n"
-            "Each side is either a live endpoint or a saved JSON export (--reference-file / "
-            "--candidate-file, as written by the Export tab or opcua-export's JSON output). Two "
-            "documents need no connection at all.\n"
+            "Each side is either a live endpoint or a saved file (--reference-file / "
+            "--candidate-file): a JSON export written by the Export tab or opcua-export, or a NodeSet2 "
+            "model file (.xml) as published by the device vendor. Two files need no connection at all.\n"
+            "A NodeSet2 file is a model: it has no device attributes (the device tolerance reports them "
+            "as not compared), no timestamps and no inaccessible-node list."
             "Both sessions use the same identity on purpose: UserAccessLevel can only be compared "
             "when both servers are asked with the same user. Passwords are read from --password-env "
             "or prompted on a terminal. Exit code 3 means 'compared, differences found'."
@@ -133,12 +136,18 @@ def build_parser() -> argparse.ArgumentParser:
     target.add_argument(
         "--reference-file",
         metavar="FILE",
-        help="JSON address-space export of the reference (instead of --reference); nothing is downloaded there",
+        help=(
+            "saved reference instead of --reference: a JSON export (.json) or a NodeSet2 model file "
+            "(.xml); nothing is downloaded there"
+        ),
     )
     target.add_argument(
         "--candidate-file",
         metavar="FILE",
-        help="JSON address-space export of the candidate (instead of --candidate); nothing is downloaded there",
+        help=(
+            "saved candidate instead of --candidate: a JSON export (.json) or a NodeSet2 model file "
+            "(.xml); nothing is downloaded there"
+        ),
     )
 
     scope = parser.add_argument_group("download scope (identical for both sides)")
@@ -361,10 +370,12 @@ async def _side_snapshot(
 ) -> AddressSpace:
     if document is not None:
         progress.note(f"[{role}] reading the saved snapshot {document}")
-        snapshot = load_json_snapshot(document)
+        snapshot = load_snapshot_file(document)
         progress.note(
             f"[{role}] {len(snapshot.nodes)} node(s), {len(snapshot.references)} reference(s) from the document"
         )
+        for limitation in snapshot.limitations:
+            progress.note(f"[{role}] {limitation}")
         return snapshot
     if service is None:  # pragma: no cover - guarded by source_of()
         raise CliError(f"The {role} side has neither an endpoint nor a document.")

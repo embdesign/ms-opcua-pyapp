@@ -45,6 +45,11 @@ jobs:
           ./dist/pyinstaller/opcua-compare/opcua-compare${exe} \
             --reference-file examples/demo-address-space.json \
             --candidate-file examples/demo-address-space.json --quiet > /dev/null
+          # Same for a NodeSet2 model file, which proves the frozen build can parse
+          # XML and report the file's limitations without a server.
+          ./dist/pyinstaller/opcua-compare/opcua-compare${exe} \
+            --reference-file examples/demo-nodeset2.xml \
+            --candidate-file examples/demo-nodeset2.xml --quiet > /dev/null
 
       - name: GUI must start and stay up (Linux)
         if: runner.os == 'Linux'

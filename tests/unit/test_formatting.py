@@ -2,7 +2,21 @@
 
 from __future__ import annotations
 
-from opcua_explorer.formatting import flatten_for_csv, safe_repr
+from opcua_explorer.formatting import flatten_for_csv, format_table_text, safe_repr
+
+
+def test_format_table_text_is_tab_separated_with_optional_headers() -> None:
+    rows = [["Forward", "HasComponent", "ns=3;i=100000"], ["Inverse", "Organizes", "ns=3;i=85"]]
+    headers = ["Direction", "Reference type", "Target NodeId"]
+    assert format_table_text(rows, headers=headers) == (
+        "Direction\tReference type\tTarget NodeId\nForward\tHasComponent\tns=3;i=100000\nInverse\tOrganizes\tns=3;i=85"
+    )
+    assert format_table_text(rows) == "Forward\tHasComponent\tns=3;i=100000\nInverse\tOrganizes\tns=3;i=85"
+
+
+def test_format_table_text_flattens_tabs_newlines_and_none() -> None:
+    assert format_table_text([[None, "a\tb", "c\r\nd", "e\nf"]]) == "\ta b\tc d\te f"
+    assert format_table_text([]) == ""
 
 
 def test_flatten_for_csv_keeps_scalars_and_compacts_structures() -> None:

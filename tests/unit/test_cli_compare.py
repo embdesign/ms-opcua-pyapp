@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
 from opcua_explorer import cli_compare
+from opcua_explorer.errors import OpcUaExplorerError
 from opcua_explorer.exporters import export_json
 from opcua_explorer.models import AddressSpace, NamespaceEntry, NodeRecord
 
@@ -342,3 +344,32 @@ def test_certificate_flags_are_refused_for_a_document_side(tmp_path) -> None:
                 )
             )
         )
+
+
+def test_a_nodeset2_model_can_be_compared_with_itself(monkeypatch) -> None:
+    example = Path(__file__).resolve().parents[2] / "examples" / "demo-nodeset2.xml"
+    _OfflineService.created = []
+    monkeypatch.setattr(cli_compare, "OpcUaService", _OfflineService)
+
+    code = asyncio.run(
+        cli_compare.run_compare(
+            _parse("--reference-file", str(example), "--candidate-file", str(example))
+        )
+    )
+
+    assert code == cli_compare.EXIT_OK
+    assert all(service.shutdown_called for service in _OfflineService.created)
+
+
+def test_an_unknown_file_type_is_refused_before_reading_anything(tmp_path) -> None:
+    target = tmp_path / "model.txt"
+    target.write_text("nothing", encoding="utf-8")
+
+    with pytest.raises(OpcUaExplorerError) as excinfo:
+        asyncio.run(
+            cli_compare.run_compare(
+                _parse("--reference-file", str(target), "--candidate-file", str(target))
+            )
+        )
+
+    assert "neither a JSON export" in str(excinfo.value)

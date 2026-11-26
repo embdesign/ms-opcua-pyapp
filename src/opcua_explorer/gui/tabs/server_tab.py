@@ -31,6 +31,7 @@ from ...opcua.client_service import OpcUaService
 from ...opcua.server_diagnostics import SERVER_COUNTER_NODES, SERVER_LIMIT_NODES
 from ..async_runner import AsyncRunner
 from ..tab_notice import TabNotice
+from ..table_clipboard import install_copy_support
 from ..theme import ERROR, mono_font
 from .base import SessionTab
 
@@ -97,6 +98,8 @@ class ServerTab(SessionTab):
         self.values_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.values_table.setAlternatingRowColors(True)
         self.values_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.values_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        install_copy_support(self.values_table, on_copied=self._on_table_copied)
         header = self.values_table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
@@ -117,6 +120,8 @@ class ServerTab(SessionTab):
         self.monitor_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.monitor_table.setAlternatingRowColors(True)
         self.monitor_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.monitor_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        install_copy_support(self.monitor_table, on_copied=self._on_table_copied)
         self.monitor_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.monitor_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.monitor_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
@@ -255,6 +260,14 @@ class ServerTab(SessionTab):
                 table.setItem(row, column, item)
 
     # -- controls ----------------------------------------------------------
+    def _on_table_copied(self, rows: int, columns: int) -> None:
+        if rows:
+            self._set_status(
+                f"Copied {rows} row(s) × {columns} column(s) to the clipboard as tab-separated text."
+            )
+        else:
+            self._set_status("Nothing selected to copy.")
+
     def _update_controls(self) -> None:
         connected = self._connected
         self.refresh_btn.setEnabled(connected and not self._busy)

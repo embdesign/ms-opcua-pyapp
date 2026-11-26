@@ -10,6 +10,29 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **Copying rows out of the read-only tables.** `QTableWidget` copies nothing on Ctrl+C, so a selection of
+  references could previously not be taken out of the app at all. The **Attributes** and **References** tables of the
+  Address space page, the **Advertised endpoints** table of the Connection page and both tables of the **Server** page
+  (status/diagnostics and the live-monitor view) now copy **every selected row and column** — headers included — as
+  tab-separated text (Ctrl+C / Cmd+C, or *Copy selection* / *Copy all rows* in the context menu), so a reference list,
+  an endpoint list or a diagnostics dump pastes straight into a spreadsheet or a ticket. The Address-space and Server
+  tables now select whole rows and support Ctrl+A; the endpoint table stays single-selection because a row is what
+  chooses the policy/mode, so it copies the current row and offers *Copy all rows*.
+  The shape lives in `formatting.format_table_text()` (Qt-free, line breaks and tabs inside a cell are
+  flattened so a value can never shift a column) and the view wiring in `gui/table_clipboard.py`, which is reusable
+  for other read-only tables. A copy without a selection leaves the clipboard untouched.
+- **NodeSet2 import: a model file as a comparison side.** The Compare tab and `opcua-compare` now accept a
+  NodeSet2 model file (`.xml`, the format device vendors publish) wherever they accepted a saved JSON export, so
+  "does the device implement the model it claims" is one command:
+  `opcua-compare --reference-file device.NodeSet2.xml --candidate opc.tcp://device:4840`. The new
+  `exporters/nodeset2_loader.py` (Qt- and asyncua-free, `xml.etree` only) reads every node element with the
+  attributes the comparison uses, resolves `Aliases`, normalises inverse references to forward edges, applies the
+  UANodeSet schema defaults (`ValueRank` -1, `AccessLevel`/`UserAccessLevel` = `CurrentRead` when absent) and
+  decodes built-in scalar values and their 1-D arrays into the same JSON-safe shapes a live read produces.
+  Both front ends share one dispatcher, `exporters.load_snapshot_file()` (`.json`/`.xml`, anything else refused).
+  A file side stays a model and says so: no device attributes (the `device` tolerance reports "not compared"), no
+  timestamps, no endpoint, structures/`ExtensionObject`s/`StatusCodes` counted in the file's `limitations` instead
+  of being compared as text, no schema validation, and a `DOCTYPE`/entity declaration refused before parsing.
 - **Certificate chains, revocation evidence and named ECC policies.** The trust store (document **version 2**,
   version-1 files still load) now also keeps the approved certificate itself plus **CA anchors** and **CRLs** an
   operator imported — none of which authorises a connection, because only the approved fingerprint does. The new

@@ -56,12 +56,15 @@ from ...operator_text import (
 )
 from ..async_runner import AsyncRunner, TaskHandle
 from ..tab_notice import TabNotice
+from ..table_clipboard import install_copy_support
 from ..theme import mono_font, set_chip_state
 from .client_certificate_dialog import ClientCertificateDialog
 from .connection_dialogs import CertificateReviewDialog, TrustStoreDialog
 from .server_directory_dialog import ServerDirectoryDialog
 
 _logger = logging.getLogger(__name__)
+
+_ENDPOINTS_HINT = "Select a row to use its security policy and message security mode."
 
 
 class ConnectionTab(QWidget):
@@ -407,9 +410,11 @@ class ConnectionTab(QWidget):
 
         endpoints_box = QGroupBox("Advertised endpoints")
         endpoints_layout = QVBoxLayout(endpoints_box)
-        hint = QLabel("Select a row to use its security policy and message security mode.")
-        hint.setObjectName("hintLabel")
-        endpoints_layout.addWidget(hint)
+        # Kept as an attribute: a copy reports its own result here instead of
+        # overwriting the connection-state chip, which must stay truthful.
+        self.endpoints_hint = QLabel(_ENDPOINTS_HINT)
+        self.endpoints_hint.setObjectName("hintLabel")
+        endpoints_layout.addWidget(self.endpoints_hint)
 
         self.endpoints_table = QTableWidget(0, 6)
         self.endpoints_table.setHorizontalHeaderLabels(
@@ -420,11 +425,15 @@ class ConnectionTab(QWidget):
         self.endpoints_table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.endpoints_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.endpoints_table.setAlternatingRowColors(True)
+        self.endpoints_table.setToolTip(
+            "Ctrl+C copies the selected row; the context menu also copies all rows as tab-separated text."
+        )
         header = self.endpoints_table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         for index in range(1, 6):
             header.setSectionResizeMode(index, QHeaderView.ResizeToContents)
         self.endpoints_table.itemSelectionChanged.connect(self._on_endpoint_selected)
+        install_copy_support(self.endpoints_table, on_copied=self._on_endpoints_copied)
         endpoints_layout.addWidget(self.endpoints_table, 1)
         layout.addWidget(endpoints_box, 3)
 
@@ -912,7 +921,16 @@ class ConnectionTab(QWidget):
         self._show_error(message)
 
     # -- endpoints table ---------------------------------------------------
+    def _on_endpoints_copied(self, rows: int, columns: int) -> None:
+        if rows:
+            self.endpoints_hint.setText(
+                f"Copied {rows} row(s) × {columns} column(s) to the clipboard as tab-separated text."
+            )
+        else:
+            self.endpoints_hint.setText("Select a row first, or use Copy all rows in the context menu.")
+
     def _fill_endpoints(self, discovery: DiscoveryResult) -> None:
+        self.endpoints_hint.setText(_ENDPOINTS_HINT)
         table = self.endpoints_table
         table.blockSignals(True)
         table.setRowCount(len(discovery.endpoints))

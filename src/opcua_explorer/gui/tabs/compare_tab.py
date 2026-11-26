@@ -59,7 +59,7 @@ from ...defaults import (
     DEFAULT_CONCURRENCY,
     DEFAULT_MAX_COMPARISON_DIFFERENCES,
 )
-from ...exporters import load_json_snapshot
+from ...exporters import load_snapshot_file
 from ...models import TraversalConfig, TraversalProgress
 from ...reporting import write_comparison_html, write_comparison_json
 from ..async_runner import AsyncRunner, TaskHandle
@@ -367,8 +367,11 @@ class CompareTab(QWidget):
     def _file_item_text(self, side: str) -> str:
         path = self._file_paths[side]
         if path:
-            return f"Saved JSON: {Path(path).name}"
-        return "Saved JSON export…"
+            # Name the format, because a JSON export and a NodeSet2 model answer
+            # different questions ("what did the device say" vs "what does it claim").
+            kind = "NodeSet2" if Path(path).suffix.lower() == ".xml" else "Saved JSON"
+            return f"{kind}: {Path(path).name}"
+        return "Saved JSON or NodeSet2 file…"
 
     def _on_source_changed(self, side: str) -> None:
         """Pick a document when the sentinel item is chosen; restore the session otherwise."""
@@ -380,7 +383,10 @@ class CompareTab(QWidget):
 
         start = self._file_paths[side] or (self._settings.last_export_dir if self._settings else "") or str(Path.home())
         path, _ = QFileDialog.getOpenFileName(
-            self, f"Saved JSON export for the {side}", start, "JSON files (*.json);;All files (*)"
+            self,
+            f"Saved address space for the {side}",
+            start,
+            "Address-space files (*.json *.xml);;JSON export (*.json);;NodeSet2 model (*.xml);;All files (*)",
         )
         combo.blockSignals(True)
         if not path:
@@ -392,7 +398,7 @@ class CompareTab(QWidget):
         combo.setItemData(combo.currentIndex(), path, Qt.ToolTipRole)
         combo.blockSignals(False)
         self.status_label.setText(
-            f"The {side} side is the saved document {path}; only the other side is downloaded."
+            f"The {side} side is the saved file {path}; only the other side is downloaded."
         )
 
     def _source(self, side: str) -> tuple[Any | None, str | None]:
@@ -481,7 +487,7 @@ class CompareTab(QWidget):
         reference = self._source("reference")
         candidate = self._source("candidate")
         if reference == (None, None) or candidate == (None, None):
-            self._show_error("Choose a session or a saved JSON export for both sides.")
+            self._show_error("Choose a session or a saved file (JSON export or NodeSet2) for both sides.")
             return
         for role, (workspace, document) in (("reference", reference), ("candidate", candidate)):
             if document is None and not workspace.service.is_connected:
@@ -537,7 +543,7 @@ class CompareTab(QWidget):
     ) -> Any:
         workspace, document = source
         if document is not None:
-            return load_json_snapshot(document)
+            return load_snapshot_file(document)
         return await workspace.service.download(roots, traversal, progress=progress)
 
     def _on_progress(self, payload: Any) -> None:

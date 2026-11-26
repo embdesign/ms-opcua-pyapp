@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 from typing import Any
 
 from opcua_explorer.compare import (
@@ -306,3 +307,50 @@ def test_compare_tab_runs_against_two_connected_sessions(qapp, tmp_path, monkeyp
             runner.run_until_complete(session_service.shutdown, timeout=8.0)
         runner.stop()
         stop_demo_server(server)
+
+
+def test_a_nodeset2_file_can_be_chosen_for_one_side(qapp, tmp_path, monkeypatch) -> None:
+    from opcua_explorer.gui.tabs import compare_tab as module
+
+    model = tmp_path / "device.NodeSet2.xml"
+    model.write_text(
+        '<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">'
+        '<UAVariable NodeId="ns=1;s=Temperature" BrowseName="1:Temperature" DataType="i=11"/>'
+        "</UANodeSet>",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(module.QFileDialog, "getOpenFileName", lambda *args, **kwargs: (str(model), ""))
+
+    tab = CompareTab(AsyncRunner())
+    try:
+        tab.set_sessions([(object(), "Session 1")])
+        tab.reference_combo.setCurrentIndex(tab.reference_combo.findData(FILE_SOURCE))
+
+        workspace, path = tab._source("reference")
+        assert workspace is None
+        assert path == str(model)
+        # The label names the format, because the two formats answer different questions.
+        assert tab.reference_combo.currentText() == "NodeSet2: device.NodeSet2.xml"
+    finally:
+        tab.deleteLater()
+
+
+def test_two_nodeset2_files_compare_without_a_connection(qapp) -> None:
+    example = Path(__file__).resolve().parents[2] / "examples" / "demo-nodeset2.xml"
+
+    tab = CompareTab(AsyncRunner())
+    try:
+        result = asyncio.run(
+            tab._compare_sources(
+                (None, str(example)),
+                (None, str(example)),
+                ["i=85"],
+                TraversalConfig(),
+                ComparisonConfig(compare_references=True),
+                None,
+            )
+        )
+        assert result.is_equal
+        assert result.reference_endpoint == "nodeset2:demo-nodeset2.xml"
+    finally:
+        tab.deleteLater()
