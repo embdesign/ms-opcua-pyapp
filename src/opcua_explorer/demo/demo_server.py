@@ -43,6 +43,9 @@ DEMO_EXTRA_NAMESPACE = "urn:opcua-explorer:demo:extra"
 DEMO_USERNAME = "demo"
 DEMO_PASSWORD = "demo-pass"
 
+#: Initial content of the demo's ``FileType`` object (readable and writable).
+DEMO_FILE_CONTENT = b"device=demo\nline=Line1\nspeed=1500\n"
+
 _logger = logging.getLogger(__name__)
 
 
@@ -104,6 +107,7 @@ class DemoModel:
     extra_value: Any
     start_method: Any
     custom_data_type: Any
+    device_config: Any = None
     event_generator: Any = None
     node_ids: dict[str, str] = field(default_factory=dict)
 
@@ -223,6 +227,81 @@ async def build_demo_server(
         [ua.VariantType.String],
     )
 
+    # A Part 20 ``FileType`` object: its content is reachable only through the
+    # Open / Read / Write / Close methods. asyncua's instantiation creates the
+    # method nodes (BrowseNames in namespace 0) but no callbacks, so each one is
+    # linked here; a client resolves them by BrowseName because the instance has
+    # its own method NodeIds, not ``FileType_Open`` ...
+    device_config = await objects.add_object(
+        node_id("DeviceConfig"), qname("DeviceConfig"), objecttype=ua.ObjectIds.FileType
+    )
+    file_state: dict[str, Any] = {"data": bytearray(DEMO_FILE_CONTENT), "handles": {}, "next": 1}
+    file_size = await device_config.get_child(["Size"])
+    file_open_count = await device_config.get_child(["OpenCount"])
+    for property_name, property_value in (
+        ("Writable", True),
+        ("UserWritable", True),
+        ("MimeType", "text/plain"),
+    ):
+        await (await device_config.get_child([property_name])).write_value(property_value)
+    # Size is UInt64 and OpenCount is UInt32: a plain Python int is encoded as
+    # Int64 and the server refuses it with BadTypeMismatch.
+    await file_size.write_value(ua.Variant(len(file_state["data"]), ua.VariantType.UInt64))
+
+    def _variant_value(value: Any) -> Any:
+        return value.Value if isinstance(value, ua.Variant) else value
+
+    async def file_open(_parent: Any, mode: Any) -> list[ua.Variant]:
+        wanted = int(_variant_value(mode))
+        if wanted & int(ua.OpenFileMode.EraseExisting):
+            file_state["data"] = bytearray()
+        handle = int(file_state["next"])
+        file_state["next"] = handle + 1
+        position = len(file_state["data"]) if wanted & int(ua.OpenFileMode.Append) else 0
+        file_state["handles"][handle] = {"position": position}
+        await file_open_count.write_value(
+            ua.Variant(len(file_state["handles"]), ua.VariantType.UInt16)
+        )
+        return [ua.Variant(handle, ua.VariantType.UInt32)]
+
+    async def file_read(_parent: Any, file_handle: Any, length: Any) -> list[ua.Variant]:
+        entry = file_state["handles"].get(int(_variant_value(file_handle)))
+        if entry is None:
+            return [ua.Variant(b"", ua.VariantType.ByteString)]
+        start = int(entry["position"])
+        count = max(0, int(_variant_value(length)))
+        chunk = bytes(file_state["data"][start : start + count])
+        entry["position"] = start + len(chunk)
+        return [ua.Variant(chunk, ua.VariantType.ByteString)]
+
+    async def file_write(_parent: Any, file_handle: Any, payload: Any) -> list[ua.Variant]:
+        entry = file_state["handles"].get(int(_variant_value(file_handle)))
+        if entry is not None:
+            blob = bytes(_variant_value(payload) or b"")
+            data = file_state["data"]
+            start = int(entry["position"])
+            if start > len(data):
+                data.extend(b"\x00" * (start - len(data)))
+            data[start : start + len(blob)] = blob
+            entry["position"] = start + len(blob)
+            await file_size.write_value(ua.Variant(len(data), ua.VariantType.UInt64))
+        return []
+
+    async def file_close(_parent: Any, file_handle: Any) -> list[ua.Variant]:
+        file_state["handles"].pop(int(_variant_value(file_handle)), None)
+        await file_open_count.write_value(
+            ua.Variant(len(file_state["handles"]), ua.VariantType.UInt16)
+        )
+        return []
+
+    for method_name, callback in (
+        ("Open", file_open),
+        ("Read", file_read),
+        ("Write", file_write),
+        ("Close", file_close),
+    ):
+        server.link_method(await device_config.get_child([method_name]), callback)
+
     # A node referenced from two parents: a graph, not a tree.
     shared_config = await objects.add_object(node_id("SharedConfig"), qname("SharedConfig"))
     shared_threshold = await shared_config.add_variable(node_id("SharedThreshold"), qname("SharedThreshold"), 5.0)
@@ -281,6 +360,7 @@ async def build_demo_server(
         extra_value=extra_value,
         start_method=start_method,
         custom_data_type=custom_data_type,
+        device_config=device_config,
     )
     model.node_ids = {
         "objects": objects.nodeid.to_string(),
@@ -303,6 +383,7 @@ async def build_demo_server(
         "start_method": start_method.nodeid.to_string(),
         "custom_data_type": custom_data_type.nodeid.to_string(),
     }
+    model.node_ids["device_config"] = device_config.nodeid.to_string()
     return model
 
 

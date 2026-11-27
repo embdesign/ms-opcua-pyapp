@@ -347,6 +347,10 @@ class PreparedCall:
     object_node_id: str
     method_node_id: str
     parsed: list[Any] = field(default_factory=list)
+    #: The same values as :attr:`parsed`, typed as ``ua.Variant`` with the Variant type
+    #: the server declared for that ``InputArguments`` entry. Sent instead of ``parsed``
+    #: so an argument can never be encoded with an inferred (wider) type.
+    variants: list[ua.Variant] = field(default_factory=list)
     previews: list[str] = field(default_factory=list)
     signature: list[dict[str, Any]] = field(default_factory=list)
     executable_status: str = "unavailable"
@@ -703,6 +707,7 @@ async def prepare_call(
         )
 
     parsed: list[Any] = []
+    variants: list[ua.Variant] = []
     previews: list[str] = []
     for index, (text, argument) in enumerate(zip(argument_texts, arguments, strict=True), start=1):
         if not isinstance(argument.DataType, ua.NodeId):
@@ -725,6 +730,10 @@ async def prepare_call(
                 "The method was not called."
             ) from exc
         parsed.append(value)
+        # Send the argument with the Variant type the server declared. A plain Python
+        # ``int`` is encoded as Int64, which a Byte/UInt32/Int32 parameter of a
+        # conforming server answers with BadTypeMismatch.
+        variants.append(ua.Variant(value, value_type.variant_type))
         previews.append(preview_value(value))
 
     method_node = client.get_node(method_node_id)
@@ -737,6 +746,7 @@ async def prepare_call(
         object_node_id=object_node_id,
         method_node_id=method_node_id,
         parsed=parsed,
+        variants=variants,
         previews=previews,
         signature=signature,
         executable_status=executable_status,
@@ -772,7 +782,9 @@ async def send_prepared_call(prepared: PreparedCall, *, authorization: WriteAuth
     outcome.arguments = list(prepared.previews)
     started = time.perf_counter()
     try:
-        result = await prepared.object_node.call_method(prepared.method_node, *prepared.parsed)
+        result = await prepared.object_node.call_method(
+            prepared.method_node, *(prepared.variants or prepared.parsed)
+        )
     except asyncio.CancelledError:
         raise CallCancelled(sent=True) from None
     except ua.UaStatusCodeError as exc:

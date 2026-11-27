@@ -73,6 +73,7 @@ from .events import (
     EventStart,
     condition_action_label,
 )
+from .files import FILE_DIRECTIONS, FileTransfer
 from .functional_tests import (
     FUNCTIONAL_TEST_DISCLAIMER,
     TestCheck,
@@ -200,7 +201,9 @@ __all__ = [
     "EventNotification",
     "EventSourceInfo",
     "EventStart",
+    "FILE_DIRECTIONS",
     "FUNCTIONAL_TEST_DISCLAIMER",
+    "FileTransfer",
     "HISTORY_AGGREGATES",
     "HISTORY_UPDATE_ACTIONS",
     "HistoryConfig",

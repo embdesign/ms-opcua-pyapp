@@ -20,8 +20,8 @@ locally, and `dist/` and `build/` are already ignored by `.gitignore`.
 in-process demo server; use `uv run opcua-demo-server` from a checkout.
 
 `opcua-run-sequence`, `opcua-read`, `opcua-monitor`, `opcua-events`, `opcua-conditions`, `opcua-history`,
-`opcua-write`, `opcua-status`, `opcua-nodes`, `opcua-directory` and `opcua-certificate` are also **not** bundled
-yet: they run from a `uv` checkout (`uv run <command> --help`).
+`opcua-write`, `opcua-status`, `opcua-nodes`, `opcua-file`, `opcua-directory` and `opcua-certificate` are also
+**not** bundled yet: they run from a `uv` checkout (`uv run <command> --help`).
 Adding more specs is deliberately left until a build has been verified on both CI platforms.
 
 `opcua-compare` **is** bundled (console, Qt-free): it can compare two saved JSON

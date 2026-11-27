@@ -72,3 +72,14 @@ MAX_CERTIFICATE_VALIDITY_DAYS = 3650
 #: Rows kept per difference bucket by the address-space comparison; the counts
 #: stay complete, only the listed rows stop.
 DEFAULT_MAX_COMPARISON_DIFFERENCES = 2_000
+
+#: Device-file transfer (OPC UA Part 20 ``FileType``). A transfer is a sequence of
+#: method calls, so both the chunk size and the total are bounded before the first
+#: call: a device must not be able to turn one click into an unbounded download,
+#: and an upload must never stream an arbitrary local file.
+DEFAULT_FILE_CHUNK_BYTES = 8_192
+MAX_FILE_CHUNK_BYTES = 65_536
+DEFAULT_FILE_TRANSFER_BYTES = 1_048_576
+MAX_FILE_TRANSFER_BYTES = 4_194_304
+#: Bytes read back after an upload as evidence; the file itself is not re-read.
+MAX_FILE_READ_BACK_BYTES = 4_096

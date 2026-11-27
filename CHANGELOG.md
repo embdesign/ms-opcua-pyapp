@@ -10,6 +10,22 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **Device files: read and write a `FileType` object.** A device that exposes a configuration or log file as an
+  OPC UA Part 20 `FileType` object can now be read and written from the **Write & call** page and from a new
+  headless `opcua-file` command. The methods are found on the object by BrowseName (an instance has its own
+  method NodeIds, so no standard id is assumed), the transfer is `Open`/`Read`/`Close` or
+  `Open(Write|EraseExisting)`/`Write`/`Close`, bounded to 1 MiB by default (4 MiB at most) in 8 KiB chunks, and
+  sent once per chunk with no retry, no resume and no undo. A read stores nothing on the device and needs no
+  dialog; a write is confirmed with its own text (`operator_text.file_upload_confirmation`) and reads a bounded
+  prefix back afterwards as evidence, never as proof. `opcua/file_transfer.py` is the only module that resolves
+  or builds `FileType` operations, and it sends every call through `write_service.prepare_call` /
+  `send_prepared_call`. The demo server now exposes a `DeviceConfig` `FileType` object so both directions are
+  covered by tests.
+- **Method arguments are sent with the Variant type the server declared.** `prepare_call` used to hand asyncua
+  the parsed Python values, so a `Byte`/`UInt32`/`Int32` parameter was encoded as `Int64` — asyncua's own server
+  accepts that, a conforming device answers `BadTypeMismatch`. `PreparedCall.variants` now carries each argument
+  as `ua.Variant(value, declared_variant_type)` and `send_prepared_call` sends those; the guarded checks, the
+  Write & call page and the sequence runner all benefit.
 - **The Server page can export its snapshot.** The one read-only `ServerStatus`/`ServerDiagnostics` snapshot the
   page shows was copy-only. **Export snapshot…** now writes it as the *same* versioned JSON document
   `opcua-status --json` prints — `exporters/status_log.py` owns it and `cli_status.py` now writes through it.

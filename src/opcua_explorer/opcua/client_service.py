@@ -27,6 +27,7 @@ from typing import Any
 from asyncua import Client
 
 from ..config import ConnectionSettings, TrustStore, normalize_fingerprint
+from ..defaults import DEFAULT_FILE_CHUNK_BYTES, DEFAULT_FILE_TRANSFER_BYTES
 from ..errors import (
     CertificateApprovalRequiredError,
     CertificateRejectedError,
@@ -50,6 +51,7 @@ from ..models import (
     EventHistoryResult,
     EventSourceInfo,
     EventStart,
+    FileTransfer,
     HistoryConfig,
     HistoryResult,
     HistoryUpdateConfig,
@@ -81,6 +83,8 @@ from .condition_state import read_condition_states as read_condition_states_impl
 from .event_service import event_id_bytes
 from .event_service import read_event_history as read_event_history_impl
 from .event_session import EventSession
+from .file_transfer import download_file as read_device_file_impl
+from .file_transfer import upload_file as write_device_file_impl
 from .history_service import PrepareHistoryError
 from .history_service import history_update as history_update_impl
 from .history_service import prepare_history_update as history_update_prepare_impl
@@ -672,6 +676,45 @@ class OpcUaService:
         target = _normalise_node_id(node_id)
         authorization = WriteAuthority(AUTHORITY_OPERATOR_DIALOG, reference or f"delete {target}")
         return await delete_node_impl(client, target, authorization=authorization)
+
+    # -- device files ------------------------------------------------------
+    async def read_device_file(
+        self,
+        object_node_id: Any,
+        *,
+        max_bytes: int = DEFAULT_FILE_TRANSFER_BYTES,
+        chunk_bytes: int = DEFAULT_FILE_CHUNK_BYTES,
+        reference: str = "",
+    ) -> FileTransfer:
+        """Read one ``FileType`` file as a bounded, prepared sequence of method calls."""
+        client = self._require_client()
+        self._require_session()
+        return await read_device_file_impl(
+            client,
+            _normalise_node_id(object_node_id),
+            max_bytes=max_bytes,
+            chunk_bytes=chunk_bytes,
+            reference=reference,
+        )
+
+    async def write_device_file(
+        self,
+        object_node_id: Any,
+        data: bytes,
+        *,
+        reference: str = "",
+        chunk_bytes: int = DEFAULT_FILE_CHUNK_BYTES,
+    ) -> FileTransfer:
+        """Write one file to a ``FileType`` object, then read a bounded prefix back."""
+        client = self._require_client()
+        self._require_session()
+        target = _normalise_node_id(object_node_id)
+        authorization = WriteAuthority(
+            AUTHORITY_OPERATOR_DIALOG, reference or f"write device file {target}"
+        )
+        return await write_device_file_impl(
+            client, target, data, authorization=authorization, chunk_bytes=chunk_bytes
+        )
 
     async def write_attribute_value(
         self,

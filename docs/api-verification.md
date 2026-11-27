@@ -577,6 +577,31 @@ The command adds **no new asyncua API**: it calls `OpcUaService.discover()`, `co
 * The asyncua demo server implements the service; the web of virtual nodes makes it a real end-to-end test
   (`tests/integration/test_path_resolution.py`).
 
+## Device files (OPC UA Part 20 `FileType`, verified 2026-11-27)
+
+* `ua.ObjectIds.FileType` is `i=11575`; the standard method ids exist
+  (`FileType_Open`, `FileType_Read`, `FileType_Write`, `FileType_Close`, `FileType_GetPosition`,
+  `FileType_SetPosition`) — but an **instance** gets its own method NodeIds, so the client resolves
+  `Open`/`Read`/`Write`/`Close` from the object's components by BrowseName (namespace 0) and never assumes the
+  standard ids.
+* `ua.OpenFileMode` is an `IntEnum`: `Read=1`, `Write=2`, `EraseExisting=4`, `Append=8`. A write that should not
+  leave the old tail behind opens with `Write | EraseExisting` (6).
+* Method signatures (Part 20): `Open(Mode: Byte) -> FileHandle: UInt32`; `Close(FileHandle: UInt32)`;
+  `Read(FileHandle: UInt32, Length: Int32) -> Data: ByteString`; `Write(FileHandle: UInt32, Data: ByteString)`;
+  `GetPosition(FileHandle) -> UInt64`; `SetPosition(FileHandle, Position: UInt64)`. `Size` is **UInt64** and
+  `OpenCount` is **UInt16** — writing a plain Python `int` into either is encoded as `Int64` and refused with
+  `BadTypeMismatch` (the demo server writes them as `ua.Variant(value, VariantType.UInt64/UInt16)`).
+* `Node.call_method` returns the raw `OutputArguments`: `None` for no output, **the `ua.Variant` itself** for one
+  output, a list for several — so a single output must be unwrapped with `.Value`.
+* `call_method(parent, methodid, *args)` accepts `ua.Variant` arguments as they are; plain Python values are
+  converted by inference, which is why `write_service.prepare_call` now builds
+  `ua.Variant(value, declared_variant_type)` (`PreparedCall.variants`) and `send_prepared_call` sends those.
+* Server side (demo/tests only): instantiating `FileType` with `add_object(..., objecttype=ua.ObjectIds.FileType)`
+  creates the mandatory children (all six methods plus `Size`/`Writable`/`UserWritable`/`OpenCount`/`MimeType`/…)
+  **without** callbacks, with NodeIds derived from the parent (`ns=2;s=DeviceConfig.Open`) and BrowseNames in
+  namespace 0; `Server.link_method(node, callback)` binds a Python callback afterwards. `add_method` on the same
+  object fails with `BadNodeIdExists` because instantiation already created those children.
+
 ## Qt stability: the PySide6 pin (verified 2026-11-15)
 
 * **PySide6 6.12.0 aborts the interpreter** with

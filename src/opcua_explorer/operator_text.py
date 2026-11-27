@@ -198,6 +198,37 @@ def node_delete_confirmation(*, endpoint_url: str, node_id: str) -> str:
     )
 
 
+def file_upload_confirmation(
+    *,
+    endpoint_url: str,
+    node_id: str,
+    file_name: str,
+    size: int,
+) -> str:
+    """Confirmation body for replacing one device file (``FileType`` upload).
+
+    A download needs no dialog (it stores nothing on the device); this text is
+    only shown before bytes are written, and it never claims that the read-back
+    proves the device kept or uses the file.
+    """
+    return "\n".join(
+        [
+            f"Endpoint: {endpoint_url}",
+            "",
+            "The content of one device file object will be replaced with a local file:",
+            f"  WRITE  {node_id}  <-  {file_name} ({size} byte(s))",
+            "",
+            "The object is opened with Write | EraseExisting, so the previous content is gone once the first "
+            "chunk is accepted. Each chunk is one method call, sent exactly once; there is no retry, no resume "
+            "and no undo, and a cancelled transfer leaves whatever the device already accepted. A prefix is "
+            "read back afterwards as evidence - not as proof that the device kept the file or that it will use "
+            "it.",
+            "",
+            EQUIPMENT_WARNING,
+        ]
+    )
+
+
 def history_update_confirmation(
     *,
     endpoint_url: str,

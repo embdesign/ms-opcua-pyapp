@@ -46,3 +46,11 @@ class ExportError(OpcUaExplorerError):
 
 class MonitorNotActiveError(OpcUaExplorerError):
     """Raised when a monitored-item operation needs a running subscription."""
+
+
+class FileTransferError(OpcUaExplorerError):
+    """Raised when a device-file transfer cannot be prepared, opened or completed.
+
+    The message names the step that failed and the StatusCode the server
+    returned; a transfer is never retried and never resumed automatically.
+    """

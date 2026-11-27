@@ -38,6 +38,7 @@ uv run opcua-write --help                  # headless guarded single write (Qt-f
 uv run opcua-check --help                  # headless functional checks + Reports tab suite (Qt-free)
 uv run opcua-status --help                 # headless ServerStatus/diagnostics read (Qt-free, read-only)
 uv run opcua-nodes --help                  # headless single-node create/delete/attribute write (needs --confirm)
+uv run opcua-file --help                   # headless device file read / confirmed write (Qt-free)
 uv run opcua-directory --help              # headless FindServers directory lookup (Qt-free, no session)
 uv run opcua-certificate --help            # headless client certificate / CSR creation (Qt-free, local files)
 uv run opcua-run-sequence --help           # headless run of a sequence document (Qt-free)
@@ -195,6 +196,18 @@ uv run python scripts/generate_example_comparison.py   # examples/sample-compari
   add another path that parses and sends a value.
   Every sending function requires a keyword-only `authorization: WriteAuthority` (no default), so a write can
   never be sent without naming the operator dialog or the sequence document that asked for it.
+- **Device files (OPC UA Part 20 `FileType`) live only in `opcua/file_transfer.py`.** A `FileType` object has no
+  content attribute, so a transfer is a *sequence* of method calls: `Open` / `Read` / `Close` for a read and
+  `Open(Write|EraseExisting)` / `Write` / `Close` plus a bounded read-back prefix for a write. The methods are
+  resolved from the object's own components by BrowseName (an instance has its own method NodeIds), never from
+  `FileType_Open`-style standard ids, and every call is prepared with `write_service.prepare_call` and sent with
+  `send_prepared_call` — no other module may build an `ua.OpenFileMode` or call a `FileType` method
+  (`tests/unit/test_layer_boundaries.py` enforces it). Both directions are capped
+  (`DEFAULT/MAX_FILE_TRANSFER_BYTES`, `MAX_FILE_CHUNK_BYTES`), each chunk is sent once with no retry, no resume and
+  no undo, and `Close` runs in a `finally`. A read stores nothing on the device, so it needs no dialog; a write
+  requires the keyword-only `authorization`, its confirmation text is `operator_text.file_upload_confirmation`,
+  and the read-back is evidence, never proof. Surfaces: the **Write & call** page group and `opcua-file`; the demo
+  server's `DeviceConfig` object exercises both.
 - **AddNodes/DeleteNodes live only in `opcua/node_management.py`** (`build_add_node_item` → `create_node`,
   `delete_node`), reached through `OpcUaService.node_create_preview` / `create_node` / `delete_node`. No other
   module may call `add_nodes`/`delete_nodes`; the boundary test enforces it and requires the same keyword-only
@@ -275,7 +288,8 @@ uv run python scripts/generate_example_comparison.py   # examples/sample-compari
   files under `examples/` when their format changes.
 - Do not change persisted formats without a version bump: project files (`format`/`version`), report JSON,
   CSV columns, NodeSet2 output, sequence documents (`opcua-explorer-sequence` + `version`), the history log
-  (`opcua-history` + `version`), the status document (`opcua-status` + `version`). The project format is
+  (`opcua-history` + `version`), the status document (`opcua-status` + `version`), the device-file document
+  (`opcua-file` + `version`). The project format is
   now **version 2** (a session stores the sequence document path, its inputs and `active_page`); version 1 files
   must keep loading, and a missing/unknown `active_page` falls back to the first page. Restoring a page is not a
   session restore: no project load may connect, subscribe or replay anything.
@@ -308,10 +322,12 @@ uv run python scripts/generate_example_comparison.py   # examples/sample-compari
   `not_comparable` bucket. Do not make it read, connect, or import asyncua/Qt; the front end does that.
 - `cli.py` (`opcua-export`), `cli_compare.py` (`opcua-compare`), `cli_read.py`, `cli_monitor.py`,
   `cli_events.py`, `cli_conditions.py`, `cli_history.py`, `cli_write.py`, `cli_check.py`, `cli_status.py`,
-  `cli_nodes.py`, `cli_directory.py`, `cli_certificate.py` and `cli_sequence.py` (`opcua-run-sequence`)
+  `cli_nodes.py`, `cli_file.py`, `cli_directory.py`, `cli_certificate.py` and `cli_sequence.py`
+  (`opcua-run-sequence`)
   are Qt-free front ends, not second implementations: they must keep calling `OpcUaService.download()` /
   `export_nodeset2()` / `compare_address_spaces()` / `history_update_preview()` / `write_history()` /
-  `read_condition_states()` / `run_sequence()` and print the existing summary texts.
+  `read_condition_states()` / `read_device_file()` / `write_device_file()` / `run_sequence()` and print the
+  existing summary texts.
   `cli_compare.py` and `cli_sequence.py` import the connection, traversal and certificate-approval helpers from
   `cli.py`; do not copy them. Passwords are only accepted through `--password-env` or an interactive prompt,
   never as an argument, and a secure connection still requires an explicit certificate decision (trust store,

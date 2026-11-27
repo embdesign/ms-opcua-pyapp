@@ -57,6 +57,7 @@ Derived design rules:
 │  server_diagnostics.py  history_service.py  condition_state.py       │
 │  guarded_operations.py  write_service.py  type_support.py            │
 │  path_support.py  sequence_runner.py  method_support.py              │
+│  file_transfer.py  (FileType Open/Read/Write/Close, bounded)         │
 └───────────────┬──────────────────────────────────────────────────────┘
                 │ AddressSpace snapshot / TestRun (plain dataclasses)
 ┌───────────────▼──────────────────────────────────────────────────────┐

@@ -1,8 +1,11 @@
-"""Write & call tab: one confirmed variable write and one confirmed method call.
+"""Write & call tab: one confirmed variable write, one confirmed method call, node management
+and one device file transfer.
 
-Both actions are operator-driven and go through ``opcua/write_service.py`` with
+Every action is operator-driven and goes through ``opcua/write_service.py`` with
 ``WriteAuthority("operator-dialog", …)``: exactly one write (plus an optional
-verified restore) and exactly one call, each read back / reported, never retried.
+verified restore), exactly one call, one node per request, and one file transfer
+(``Open``/``Read``/``Write``/``Close``, resolved by BrowseName) that is bounded,
+sent once per chunk and never retried.
 """
 
 from __future__ import annotations
@@ -10,12 +13,14 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFrame,
     QGroupBox,
     QHBoxLayout,
@@ -36,7 +41,9 @@ from ...errors import InvalidNodeIdError
 from ...formatting import flatten_for_csv
 from ...models import (
     CREATABLE_NODE_CLASSES,
+    STATUS_PASSED,
     WRITABLE_TEXT_ATTRIBUTES,
+    FileTransfer,
     NodeCreateOutcome,
     NodeCreateRequest,
     NodeDeleteOutcome,
@@ -48,6 +55,7 @@ from ...opcua.client_service import OpcUaService
 from ...opcua.write_service import AttributeWriteOutcome, CallOutcome, Inspection, WriteResult
 from ...operator_text import (
     attribute_write_confirmation,
+    file_upload_confirmation,
     method_call_confirmation,
     node_create_confirmation,
     node_delete_confirmation,
@@ -60,6 +68,18 @@ from ..theme import ERROR, mono_font
 from .base import SessionTab
 
 _logger = logging.getLogger(__name__)
+
+
+def _read_local_file(path: str) -> bytes:
+    """Blocking local read; always called through ``AsyncRunner.submit_call``."""
+    return Path(path).read_bytes()
+
+
+def _write_local_file(path: str, data: bytes) -> str:
+    """Blocking local write; always called through ``AsyncRunner.submit_call``."""
+    target = Path(path)
+    target.write_bytes(data)
+    return str(target)
 
 
 def ask_confirmation(parent: QWidget, title: str, text: str) -> bool:
@@ -338,6 +358,48 @@ class WriteCallTab(SessionTab):
         self.result_view.setFont(mono_font(9))
         call_layout.addWidget(self.result_view)
         right_column.addWidget(call_box)
+
+        # Device file (OPC UA Part 20 FileType) ------------------------------
+        file_box = QGroupBox("Device file (FileType)")
+        file_layout = QVBoxLayout(file_box)
+        file_row = QHBoxLayout()
+        self.file_node_edit = QLineEdit()
+        self.file_node_edit.setPlaceholderText("NodeId of a FileType object, e.g. ns=2;s=DeviceConfig")
+        self.file_use_selection_btn = QPushButton("Use browser selection")
+        self.file_use_selection_btn.clicked.connect(self._on_use_file_selection)
+        file_row.addWidget(QLabel("File object:"))
+        file_row.addWidget(self.file_node_edit, 1)
+        file_row.addWidget(self.file_use_selection_btn)
+        file_layout.addLayout(file_row)
+
+        file_action = QHBoxLayout()
+        file_note = QLabel(
+            "Read or write one file through the object's Open/Read/Write/Close methods, found by "
+            "BrowseName. One transfer at a time, 1 MiB by default and 4 MiB at most; a write asks for "
+            "confirmation, sends each chunk once, is never retried and reads a prefix back as evidence."
+        )
+        file_note.setObjectName("hintLabel")
+        file_note.setWordWrap(True)
+        self.file_read_btn = QPushButton("Read file…")
+        self.file_read_btn.setToolTip(
+            "Read the file object's content into a local file; nothing is written to the device."
+        )
+        self.file_read_btn.clicked.connect(self._on_read_file)
+        self.file_write_btn = QPushButton("Write file…")
+        self.file_write_btn.setToolTip(
+            "Replace the device file with a local file, after a confirmation and with a read-back prefix."
+        )
+        self.file_write_btn.clicked.connect(self._on_write_file)
+        file_action.addWidget(file_note, 1)
+        file_action.addWidget(self.file_read_btn)
+        file_action.addWidget(self.file_write_btn)
+        file_layout.addLayout(file_action)
+
+        self.file_status_label = QLabel("Nothing read or written.")
+        self.file_status_label.setObjectName("hintLabel")
+        self.file_status_label.setWordWrap(True)
+        file_layout.addWidget(self.file_status_label)
+        right_column.addWidget(file_box)
         right_column.addStretch(1)
 
         # Fixed footer: the outcome of the last confirmed operation.
@@ -802,6 +864,135 @@ class WriteCallTab(SessionTab):
         _logger.info("Method call %s on %s: %s", outcome.method_node_id, outcome.object_node_id, outcome.detail)
         self._finish("Method call completed.")
 
+    # -- device file -------------------------------------------------------
+    def _on_use_file_selection(self) -> None:
+        node_id = self._selection_provider() if self._selection_provider is not None else None
+        if not node_id:
+            self._set_status("The address-space tab has no selected node.", error=True)
+            return
+        self.file_node_edit.setText(str(node_id))
+        self._set_status(f"File object set to {node_id}.")
+
+    def _on_read_file(self) -> None:
+        """Download one device file; it stores nothing on the device, so no dialog."""
+        if self._busy or not self._connected:
+            return
+        canonical = self._canonical(self.file_node_edit.text(), "the file object field")
+        if canonical is None:
+            return
+        path, _selected = QFileDialog.getSaveFileName(
+            self,
+            "Save the device file",
+            str(Path.home() / "device-file.bin"),
+            "All files (*)",
+        )
+        if not path:
+            self._set_status("Reading the device file was cancelled.")
+            return
+        self._start(f"Reading the file of {canonical}…")
+        self._runner.submit(
+            lambda: self._service.read_device_file(
+                canonical, reference=f"read device file {canonical}"
+            ),
+            on_done=lambda transfer: self._on_file_downloaded(transfer, path),
+            on_error=lambda message: self._failed("Reading the device file", message),
+        )
+
+    def _on_file_downloaded(self, transfer: FileTransfer, path: str) -> None:
+        passed = transfer.status == STATUS_PASSED
+        self._file_status(passed, transfer.summary_text())
+        self._set_result(self._file_result_lines(transfer), with_json={"transfer": transfer.to_dict()})
+        _logger.info("Device file read: %s", transfer.summary_text())
+        self._busy = False
+        self._update_controls()
+        if not passed:
+            self._set_status(transfer.detail or "The device file could not be read.", error=True)
+            return
+        self._runner.submit_call(
+            _write_local_file,
+            path,
+            transfer.data,
+            on_done=lambda written: self._set_status(f"Saved {transfer.size} byte(s) to {written}."),
+            on_error=lambda message: self._set_status(
+                f"Writing {path} failed: {message}; the file was read but not saved.", error=True
+            ),
+        )
+
+    def _on_write_file(self) -> None:
+        if self._busy or not self._connected:
+            return
+        canonical = self._canonical(self.file_node_edit.text(), "the file object field")
+        if canonical is None:
+            return
+        path, _selected = QFileDialog.getOpenFileName(
+            self, "Choose the file to write", str(Path.home()), "All files (*)"
+        )
+        if not path:
+            self._set_status("Writing the device file was cancelled.")
+            return
+        self._start(f"Reading {path}…")
+        self._runner.submit_call(
+            _read_local_file,
+            path,
+            on_done=lambda data: self._confirm_file_write(canonical, path, data),
+            on_error=lambda message: self._failed("Reading the local file", message),
+        )
+
+    def _confirm_file_write(self, canonical: str, path: str, data: bytes) -> None:
+        self._busy = False
+        self._update_controls()
+        if not data:
+            self._file_status(False, "The chosen file is empty; nothing was sent.")
+            self._set_status("Nothing was written: the chosen file is empty.", error=True)
+            return
+        text = file_upload_confirmation(
+            endpoint_url=self._endpoint_url,
+            node_id=canonical,
+            file_name=Path(path).name,
+            size=len(data),
+        )
+        if not ask_confirmation(self, "Confirm file write", text):
+            self._file_status(False, "File write cancelled; nothing was sent.")
+            self._set_status("Cancelled.")
+            return
+        self._start(f"Writing {len(data)} byte(s) to {canonical}…")
+        self._runner.submit(
+            lambda: self._service.write_device_file(
+                canonical, data, reference=f"write device file {canonical}"
+            ),
+            on_done=self._on_file_written,
+            on_error=lambda message: self._failed("The file write", message),
+        )
+
+    def _on_file_written(self, transfer: FileTransfer) -> None:
+        passed = transfer.status == STATUS_PASSED
+        self._file_status(passed, transfer.summary_text())
+        self._set_result(self._file_result_lines(transfer), with_json={"transfer": transfer.to_dict()})
+        _logger.info("Device file write: %s", transfer.summary_text())
+        self._finish("File write completed." if passed else (transfer.detail or transfer.status))
+
+    @staticmethod
+    def _file_result_lines(transfer: FileTransfer) -> list[str]:
+        read_back = (
+            "-" if transfer.read_back_bytes is None else f"{transfer.read_back_bytes} byte(s)"
+        )
+        return [
+            f"direction: {transfer.direction}",
+            f"node     : {transfer.node_id}",
+            f"size     : {transfer.size} byte(s) in {transfer.chunks} chunk(s)",
+            f"sha256   : {transfer.sha256 or '-'}",
+            f"read back: {read_back}, match {transfer.read_back_matches}",
+            f"authority: {transfer.authorization.describe() if transfer.authorization else '-'}",
+            f"duration : {transfer.duration_ms:.0f} ms",
+        ]
+
+    def _file_status(self, passed: bool, message: str) -> None:
+        self.file_status_label.setText(("" if passed else "⚠ ") + message)
+        self.file_status_label.setObjectName("hintLabel" if passed else "errorLabel")
+        self._restyle(self.file_status_label)
+        if not passed:
+            self.file_status_label.setStyleSheet(f"color: {ERROR};")
+
     # -- status helpers ----------------------------------------------------
     def _start(self, message: str) -> None:
         self._busy = True
@@ -871,5 +1062,9 @@ class WriteCallTab(SessionTab):
             self.node_value_edit,
             self.create_node_btn,
             self.delete_node_btn,
+            self.file_node_edit,
+            self.file_use_selection_btn,
+            self.file_read_btn,
+            self.file_write_btn,
         ):
             widget.setEnabled(enabled)

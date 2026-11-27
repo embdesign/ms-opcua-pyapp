@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from opcua_explorer.opcua import history_service, node_management, write_service
+from opcua_explorer.opcua import file_transfer, history_service, node_management, write_service
 
 #: Modules documented as importing neither asyncua nor Qt (``docs/architecture.md`` §2).
 _PURE_MODULES = (
@@ -57,6 +57,8 @@ _SEND_MODULE = "opcua/write_service.py"
 _STRUCTURE_MODULE = "opcua/node_management.py"
 #: The only module that may send a HistoryUpdate.
 _HISTORY_UPDATE_MODULE = "opcua/history_service.py"
+#: The only module that may build a FileType open mode (a transfer is one sequence of calls).
+_FILE_TRANSFER_MODULE = "opcua/file_transfer.py"
 #: The demo server writes its own local model and is never a client.
 _SEND_EXEMPT_PREFIXES = ("demo/",)
 _SEND_ATTRIBUTES = ("write_value", "call_method")
@@ -167,6 +169,35 @@ def test_node_management_requires_an_authority() -> None:
         assert parameter.default is inspect.Parameter.empty, f"{name}: authorization must not have a default"
 
 
+def test_only_file_transfer_builds_file_open_modes() -> None:
+    """A FileType transfer is one sequence of calls; only one module may build its open modes."""
+    sites: dict[str, list[int]] = {}
+    for path in sorted(_PACKAGE_ROOT.rglob("*.py")):
+        relative = path.relative_to(_PACKAGE_ROOT).as_posix()
+        if relative == _FILE_TRANSFER_MODULE or relative.startswith(_SEND_EXEMPT_PREFIXES):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "OpenFileMode":
+                sites.setdefault(relative, []).append(node.lineno)
+    assert sites == {}, f"build FileType open modes in opcua/file_transfer.py instead: {sites}"
+
+
+def test_file_transfer_sends_only_through_the_write_service() -> None:
+    """Reuse the one send implementation: no method call assembled inside file_transfer."""
+    tree = ast.parse((_PACKAGE_ROOT / _FILE_TRANSFER_MODULE).read_text(encoding="utf-8"))
+    called = {
+        node.func.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+    }
+    assert "call_method" not in called
+    assert {"prepare_call", "send_prepared_call"} <= called
+    parameter = inspect.signature(file_transfer.upload_file).parameters.get("authorization")
+    assert parameter is not None and parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is inspect.Parameter.empty
+
+
 def test_write_service_stays_transport_neutral() -> None:
     tree = ast.parse((_PACKAGE_ROOT / _SEND_MODULE).read_text(encoding="utf-8"))
     imported: set[str] = set()
@@ -238,7 +269,9 @@ def test_cli_front_ends_do_not_import_asyncua() -> None:
         "cli_check.py",
         "cli_status.py",
         "cli_nodes.py",
+        "cli_file.py",
         "cli_directory.py",
+        "cli_certificate.py",
     )
     for front_end in front_ends:
         tree = ast.parse((_PACKAGE_ROOT / front_end).read_text(encoding="utf-8"))
