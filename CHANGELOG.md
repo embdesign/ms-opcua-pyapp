@@ -142,8 +142,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   --output-dir … [--mode csr] [--validity-days N] [--key-size 2048|3072|4096] [--overwrite] [--json]` (Qt-free,
   exit `0` written / `2` unusable request / `3` files exist).
 
-### Added
-
 - **The five condition methods of a selected event, not only Acknowledge.** One condition event can now be sent
   to its own `Acknowledge`, `Confirm`, `Enable`, `Disable` and `AddComment` methods from the Events tab
   (**Acknowledge…**, **Confirm…**, **Enable…**, **Disable…**, **Add comment…**). All five take the same
@@ -159,8 +157,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `--condition-action acknowledge|confirm|enable|disable|comment --eventid HEX --condition NODEID --confirm`
   (`--acknowledge EVENTID` stays as the shortcut); an incomplete, unconfirmed or unknown action still exits `2`
   before connecting.
-
-### Added
 
 - **Live trend on the Live monitor.** Selecting a monitored item now draws its numbers in a chart under the item
   table (`gui/trend_chart.py`, the same widget the History tab uses; the new pure `trend.append_live_point()`
@@ -335,8 +331,6 @@ ile the filter is active
   integration), a fixed 2 s refresh window, `nodeset2.py` as the largest module (it is `write_service.py`) and a
   longest-test list naming a file that no longer exists; `docs/architecture.md` said node management was out of
   scope although `opcua/node_management.py` implements it.
-
-### Added
 
 - **History trend chart.** The History tab now draws the numeric values of one history read above the table
   (`gui/trend_chart.py` paints it, the new pure `trend.py` extracts it): a time axis when every value has a

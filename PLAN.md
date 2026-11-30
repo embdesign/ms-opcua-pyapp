@@ -1,8 +1,8 @@
 # PLAN — OPC UA Explorer
 
-Status: **complete and maintained** (verified 2026-11-16). The scope described in §1 is implemented and
+Status: **complete and maintained** (verified 2026-11-30). The scope described in §1 is implemented and
 covered by tests, including the device-independent sequence runner for operator-written control workflows
-(§6, delivered in this change with engine, GUI, persistence, CLI and examples).
+(§6, delivered with engine, GUI, persistence, CLI and examples).
 
 ## 1. Delivered scope
 
@@ -68,8 +68,8 @@ Recent changes and verification history are in `HANDOFF.md`.
 
 ```bash
 uv sync
-uv run pytest -q                  # 976 passed, ~8–15 min
-uv run pytest tests/unit -q       # 719 passed, ~11 s
+uv run pytest -q                  # 1023 passed, ~8–15 min
+uv run pytest tests/unit -q       # 747 passed, ~14 s
 uvx ruff check src tests scripts  # clean
 uv run mypy                       # clean; typing gate for the Qt/asyncua-free modules
 uv run opcua-explorer             # launch the GUI

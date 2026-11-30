@@ -6,7 +6,7 @@ running operator sequences against an OPC UA server — with deliberate, explici
 Python 3.11+ · [asyncua 2.1.0](https://pypi.org/project/asyncua/) · PySide6 6.11.3 · managed with `uv` · native
 Windows and Linux, no Docker.
 
-> **Status — complete and maintained (2026-11-22)**
+> **Status — complete and maintained (2026-11-30)**
 > Implemented and tested: connection & security with automatic reconnect, multi-session window, a FindServers
 > directory lookup, address-space
 > browser and bounded download, JSON/CSV/NodeSet2 export with validation, headless NodeSet2 export
@@ -21,7 +21,7 @@ Windows and Linux, no Docker.
 > (`opcua-compare`, also available as a Compare tab and usable with a saved JSON export or a NodeSet2 model
 > file), and operator-written
 > control sequences with a gate, dry run and run timeline (Sequences tab and `opcua-run-sequence`). The automated
-> suite has 976 tests (719 unit + 257 integration). See
+> suite has 1023 tests (747 unit + 276 integration). See
 > [Limitations](#10-limitations) for what is deliberately *not* claimed, [PLAN.md](PLAN.md) for the
 > delivered scope and [HANDOFF.md](HANDOFF.md) for maintenance guidance.
 
@@ -842,7 +842,7 @@ StatusCodes and the restore outcome, so a change can always be traced afterwards
 uv sync
 uv run pytest -q                          # unit + integration (starts a local demo server)
 uv run pytest -n auto --dist loadscope    # parallel run (qapp is module-scoped)
-uv run pytest tests/unit -q               # fast, no network (719 tests, ~11 s)
+uv run pytest tests/unit -q               # fast, no network (747 tests, ~14 s)
 uvx ruff check src tests scripts          # lint gate
 uv run mypy                               # typing gate for the Qt/asyncua-free modules
 ```

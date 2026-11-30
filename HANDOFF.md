@@ -27,7 +27,7 @@ Completion criteria:
 
 **Complete for the delivered scope.** Nothing is blocked and no authorization is pending.
 
-976 tests pass (719 unit), ruff and mypy report no findings, and the tree contains no debug leftovers. Remaining gaps
+1023 tests pass (747 unit), ruff and mypy report no findings, and the tree contains no debug leftovers. Remaining gaps
 are verification-only (Windows and a manual desktop session) and are listed under *Known issues and review
 findings* and *Next actions*.
 
@@ -221,19 +221,19 @@ bundles are built now (GUI, export, compare).
 
 ## Verification
 
-Latest run: 2026-11-24, Python 3.11.2, Linux, PySide6 6.11.3.
+Latest run: 2026-11-30, Python 3.11.2, Linux, PySide6 6.11.3.
 
 | Check | Command | Result |
 |---|---|---|
 | Environment | `uv sync --reinstall` | ok — also repairs a `.venv/bin/pytest` with a stale shebang (see `AGENTS.md`) |
-| Unit tests | `uv run pytest tests/unit -q` | **719 passed** |
-| Full suite | `uv run pytest -q` | **976 passed** (≈3 min with `-n auto`; ≈8 min serial on an idle host, up to ~15 min on a loaded one) |
+| Unit tests | `uv run pytest tests/unit -q` | **747 passed** |
+| Full suite | `uv run pytest -q` | **1023 passed** (≈3 min with `-n auto`; ≈8 min serial on an idle host, up to ~15 min on a loaded one) |
 | Lint | `uvx ruff check src tests scripts` | **All checks passed** |
-| Types | `uv run mypy` | **no issues in 30 files** (Qt/asyncua-free modules only, see `[tool.mypy]`) |
+| Types | `uv run mypy` | **no issues in 34 files** (Qt/asyncua-free modules only, see `[tool.mypy]`) |
 | CI | `.github/workflows/ci.yml` | lint+types, unit on Python 3.11–3.13, full suite on Linux, unit on Windows |
 | Repository hygiene | `git check-ignore -v` on secret/artefact paths | ignored: `.env`, `.env.local`, `*.pem`, `*.der`, `*.key`, `*.p12`, `*.log`, `*.pcap`, `dist/`, `build/`, `*.egg-info/`, `.mypy_cache/`, `htmlcov/`, `.coverage`, `.cache/`, `.vscode/settings.json`; trackable: `examples/*.json`, `uv.lock`, `.vscode/extensions.json` |
 | Debug leftovers | `grep -rn -E "TODO\|FIXME\|XXX\|HACK\|breakpoint\(" src tests scripts` | no matches; `print()` in `src/` is only user-facing output (`cli.py`, `cli_compare.py`, `cli_sequence.py`) and the demo-server banner |
-| Broad handlers | `grep -rn "except Exception" src \| wc -l` | 128 — deliberate boundaries, see *Known issues* |
+| Broad handlers | `grep -rn "except Exception" src \| wc -l` | 146 — deliberate boundaries, see *Known issues* |
 
 The optional `lxml` extra (`uv sync --extra validation`) was not exercised separately (`lxml` is already
 installed through the dev group); `examples/` matches the current formats and is regenerated whenever a format
@@ -243,20 +243,20 @@ changes.
 
 Verified:
 
-- **Full-suite runtime varies with host load**: ≈3.5 min idle, up to ~15 min on a loaded machine. All 976 tests
+- **Full-suite runtime varies with host load**: ≈3.5 min idle, up to ~15 min on a loaded machine. All 1023 tests
   pass; the variance is scheduling/IO contention, not failures.
-- **128 broad `except Exception` handlers** in `src/` (`client_service.py` 10, `write_service.py` 8,
+- **146 broad `except Exception` handlers** in `src/` (`client_service.py` 10, `write_service.py` 8,
   `type_support.py` 8, `attributes.py` 8, `test_runner.py` 7, `nodeset2.py` 7, `event_service.py` 7, …).
   Most are deliberate boundaries (best-effort
   teardown, diagnostics for arbitrary server values); do not remove them wholesale without checking the failure
   semantics.
-- **Module sizes (verified 2026-11-22)**: `opcua/write_service.py` 1008 lines is the largest source module — it is
+- **Module sizes (verified 2026-11-30)**: `opcua/write_service.py` 1035 lines is the largest source module — it is
   the single write/call implementation and deliberately holds prepare/send/verify in one place; then
-  `compare.py` 896, `opcua/test_runner.py` 816 and `opcua/nodeset2.py` 815. Split further only when a new
+  `compare.py` 984, `opcua/test_runner.py` 816 and `opcua/nodeset2.py` 815. Split further only when a new
   concern appears, not to move the number.
-- **Longest test modules**: `tests/unit/test_sequence_runner.py` (~684 lines) and `tests/unit/test_compare.py`
-  (~520), then `tests/unit/test_event_service.py` (~407), `tests/integration/test_client_service.py` (~352) and
-  `tests/integration/test_gui_monitor.py` (~350); grouped by concern, not
+- **Longest test modules**: `tests/unit/test_sequence_runner.py` (~693 lines) and `tests/unit/test_compare.py`
+  (~579), then `tests/integration/test_gui_monitor.py` (~463), `tests/unit/test_event_service.py` (~407) and
+  `tests/integration/test_client_service.py` (~352); grouped by concern, not
   by accident.
 - **A manual two-session run on a real desktop is still worthwhile**: the selection-isolation and monitor
   behaviour are covered headless only.
@@ -279,12 +279,10 @@ Required: none.
 
 Optional, in priority order:
 
-1. **Commit the sequence work** — the comparison/sequence sources, docs and examples are modified or untracked
-   on branch `devel_feature_rw_node`. Needs explicit operator authorization; nothing is staged today.
-2. **Manual desktop run**: two sessions against `uv run opcua-demo-server`, live monitor plus “All monitors”,
+1. **Manual desktop run**: two sessions against `uv run opcua-demo-server`, live monitor plus “All monitors”,
    project save/open, guarded write with the confirmation accepted and declined.
-3. **Windows run** of install → connect → export before any release claim.
-4. **Regenerate `examples/`** only when an export or report format changes
+2. **Windows run** of install → connect → export before any release claim.
+3. **Regenerate `examples/`** only when an export or report format changes
    (`uv run python scripts/generate_example_exports.py`, `…_report.py`, `…_nodeset.py`).
 
 ## How to resume

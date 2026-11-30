@@ -21,9 +21,9 @@ Read this before changing code. It records only facts verified in this tree.
 
 ```bash
 uv sync                                   # create .venv + dev group (use --reinstall after moving the folder)
-uv run pytest -q                           # full suite, 976 passed (≈8–15 min depending on host load)
+uv run pytest -q                           # full suite, 1023 passed (≈8–15 min depending on host load)
 uv run pytest -n auto --dist loadscope     # same suite in parallel (module-scoped qapp stays on one worker)
-uv run pytest tests/unit -q                # fast subset, 719 passed, ~11 s
+uv run pytest tests/unit -q                # fast subset, 747 passed, ~14 s
 uvx ruff check src tests scripts           # clean; config lives in pyproject.toml
 uv run mypy                                # typing gate for the pure modules ([tool.mypy] in pyproject)
 uv run opcua-explorer                      # launch the GUI
@@ -59,8 +59,10 @@ uv run python scripts/generate_example_comparison.py   # examples/sample-compari
 - **Standalone bundles** are built by PyInstaller from `packaging/*.spec`
   (one folder, `opcua-explorer` + the Qt-free `opcua-export` and `opcua-compare`). CI does it in
   `.github/workflows/package.yml` (`ubuntu-22.04` + `windows-latest`) and
-  `release.yml` attaches the zips to a `v*` tag. The demo server and `opcua-run-sequence` are deliberately
-  not bundled. `packaging/README.md` records the constraints.
+  `release.yml` attaches the zips to a `v*` tag. The demo server and the remaining headless CLIs
+  (`opcua-run-sequence`, `opcua-read`, `opcua-monitor`, `opcua-events`, `opcua-conditions`, `opcua-history`,
+  `opcua-write`, `opcua-check`, `opcua-status`, `opcua-nodes`, `opcua-file`, `opcua-directory`,
+  `opcua-certificate`) are deliberately not bundled. `packaging/README.md` records the constraints.
 
 - Integration tests start in-process demo servers on free loopback ports; they need no Docker and no sudo.
 - GUI tests run headless (`QT_QPA_PLATFORM=offscreen`) and are split by concern (`test_gui_smoke`,
