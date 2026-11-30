@@ -131,6 +131,8 @@ def _node_record(node_id: str, raw: Any) -> NodeRecord:
     record.type_definition = _text(data.get("type_definition"))
     record.type_definition_name = _text(data.get("type_definition_name"))
     record.value = _value_snapshot(data.get("value"))
+    definition = data.get("data_type_definition")
+    record.data_type_definition = dict(definition) if isinstance(definition, Mapping) else None
     record.unavailable = {
         str(name): str(status) for name, status in (data.get("unavailable_attributes") or {}).items()
     }

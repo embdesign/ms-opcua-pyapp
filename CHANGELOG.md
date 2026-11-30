@@ -10,6 +10,15 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **Compare `DataTypeDefinition` field-by-field, not as text.** The `device` tolerance previously compared a
+  node's `DataTypeDefinition` as a bounded JSON string, so two definitions that differed only in field order or
+  whitespace looked different while a real field change could be hidden by the 600-character truncation. The
+  download now keeps a structured, JSON-safe form of each `EnumDefinition`/`StructureDefinition`
+  (`NodeRecord.data_type_definition`, read with the device attributes) and the comparison compares it
+  field-by-field — enum `(value, name)` pairs, structure field name/DataType/ValueRank/dimensions. A side
+  without the structured form (a NodeSet2 model file, an unreadable definition) still falls back to the bounded
+  text, so a comparison is never silent. The JSON snapshot document is now `format_version` 3 (versions 1 and 2
+  still load).
 - **Compare every variable value, not only the nodes you name.** The comparison previously compared values only
   for nodes listed with `--compare-value` (or the Compare tab's *Compare values of* field). A new
   `--compare-all-values` flag (and a *Compare the value of every variable* checkbox on the Compare tab) compares

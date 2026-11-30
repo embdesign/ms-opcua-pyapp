@@ -21,9 +21,9 @@ Read this before changing code. It records only facts verified in this tree.
 
 ```bash
 uv sync                                   # create .venv + dev group (use --reinstall after moving the folder)
-uv run pytest -q                           # full suite, 1023 passed (≈8–15 min depending on host load)
+uv run pytest -q                           # full suite, 1034 passed (≈8–15 min depending on host load)
 uv run pytest -n auto --dist loadscope     # same suite in parallel (module-scoped qapp stays on one worker)
-uv run pytest tests/unit -q                # fast subset, 747 passed, ~14 s
+uv run pytest tests/unit -q                # fast subset, 757 passed, ~14 s
 uvx ruff check src tests scripts           # clean; config lives in pyproject.toml
 uv run mypy                                # typing gate for the pure modules ([tool.mypy] in pyproject)
 uv run opcua-explorer                      # launch the GUI
@@ -146,9 +146,12 @@ uv run python scripts/generate_example_comparison.py   # examples/sample-compari
   permissions) as text. They are read **only** when `TraversalConfig.include_device_attributes` is set
   (Export tab checkbox, `opcua-export --device-attributes`, implied by `--tolerance device`), because
   they multiply the reads of a download; `opcua/attributes.py::device_specs_for` guarantees every
-  attribute is read exactly once. The comparison's `device` tolerance is the only consumer and must say
-  when a side was downloaded without them (`ComparisonResult.device_attributes_compared`) instead of
-  reporting equality.
+  attribute is read exactly once. `DataTypeDefinition` is additionally kept in a structured, JSON-safe
+  form on `NodeRecord.data_type_definition` (normalised by `attributes._definition_structure`), which the
+  comparison uses to compare type definitions field-by-field; the text in `device_attributes` is only the
+  fallback for a side without the structure. The comparison's `device` tolerance is the only consumer and
+  must say when a side was downloaded without them (`ComparisonResult.device_attributes_compared`) instead
+  of reporting equality.
 - The reference comparison only compares edges whose two endpoints are nodes of that snapshot
   (`compare.py::_reference_differences`); the others are counted in
   `ComparisonResult.reference_edges_not_compared` and reported as a warning. Never drop them silently

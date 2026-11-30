@@ -324,6 +324,43 @@ def _definition_display(value: Any) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _definition_structure(value: Any) -> dict[str, Any] | None:
+    """Normalise a ``DataTypeDefinition`` into a stable, JSON-safe structure.
+
+    The comparison compares type definitions field-by-field, so the raw
+    ``ua.EnumDefinition``/``ua.StructureDefinition`` object is reduced to a
+    deterministic dict: enum fields as ``(value, name)`` pairs, structure fields
+    as their name, DataType, ValueRank and dimensions. ``None`` for anything that
+    is not one of those two definitions (or that cannot be read).
+    """
+    definition = value
+    if isinstance(definition, ua.ExtensionObject):
+        definition = definition.Body
+    if isinstance(definition, ua.EnumDefinition):
+        fields = []
+        for field in definition.Fields or []:
+            label = ""
+            display = getattr(field, "DisplayName", None)
+            if display is not None:
+                label = str(getattr(display, "Text", "") or "")
+            fields.append({"value": int(getattr(field, "Value", 0)), "name": label})
+        return {"kind": "enum", "fields": fields}
+    if isinstance(definition, ua.StructureDefinition):
+        fields = []
+        for field in definition.Fields or []:
+            data_type = getattr(field, "DataType", None)
+            fields.append(
+                {
+                    "name": str(getattr(field, "Name", "") or ""),
+                    "data_type": data_type.to_string() if isinstance(data_type, ua.NodeId) else None,
+                    "value_rank": int(getattr(field, "ValueRank", -1) if getattr(field, "ValueRank", None) is not None else -1),
+                    "array_dimensions": [int(item) for item in (getattr(field, "ArrayDimensions", None) or [])],
+                }
+            )
+        return {"kind": "structure", "fields": fields}
+    return None
+
+
 def format_attribute_value(value: Any) -> str:
     """Format a decoded attribute value for tables and CSV cells."""
     if value is None:
@@ -565,6 +602,11 @@ def apply_attributes_to_record(
         elif name == "UserAccessLevel":
             record.user_access_level = int(value) if value is not None else None
             record.user_access_level_names = decode_access_level(record.user_access_level)
+        elif name == "DataTypeDefinition":
+            # Keep the structured form for the comparison (field-by-field) and the
+            # bounded text for the details panel / device-attribute map.
+            record.data_type_definition = _definition_structure(value)
+            record.device_attributes[name] = result.display if result.display is not None else format_attribute_value(value)
         else:
             # A device attribute (write mask, historizing, sampling interval, type
             # flag, definition, role permissions, Executable, …). Kept as text so a

@@ -13,8 +13,8 @@ def test_json_document_structure(sample_snapshot: AddressSpace) -> None:
     document = snapshot_to_document(sample_snapshot)
 
     assert document["format"] == "opcua-address-space-snapshot"
-    # Version 2 adds the optional per-node ``device_attributes`` map.
-    assert document["format_version"] == 2
+    # Version 3 adds the optional per-node ``data_type_definition`` field.
+    assert document["format_version"] == 3
     assert document["generator"]["name"] == "opcua-explorer"
     assert document["source"]["endpoint_url"] == "opc.tcp://demo:4840"
     assert document["source"]["values_included"] is False

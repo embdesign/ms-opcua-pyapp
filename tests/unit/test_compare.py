@@ -631,6 +631,39 @@ def test_the_device_tolerance_says_when_a_snapshot_lacks_device_attributes() -> 
     assert result.to_dict()["device_attributes_compared"] is False
 
 
+def test_data_type_definition_is_compared_field_by_field() -> None:
+    """A structured DataTypeDefinition differs on its fields, not its text."""
+    reference = _device_snapshot("opc.tcp://old:4840", write_mask="CurrentWrite")
+    candidate = _device_snapshot("opc.tcp://new:4840", write_mask="CurrentWrite")
+    reference.nodes["ns=1;i=7"].data_type_definition = {
+        "kind": "structure",
+        "fields": [{"name": "Setpoint", "data_type": "i=11", "value_rank": -1, "array_dimensions": []}],
+    }
+    candidate.nodes["ns=1;i=7"].data_type_definition = {
+        "kind": "structure",
+        "fields": [{"name": "Setpoint", "data_type": "i=12", "value_rank": -1, "array_dimensions": []}],
+    }
+
+    result = compare_address_spaces(reference, candidate, ComparisonConfig(tolerance="device"))
+
+    assert len(result.changed) == 1
+    attributes = {item.attribute for item in result.changed[0].attributes}
+    assert "DataTypeDefinition" in attributes
+
+
+def test_data_type_definition_falls_back_to_text_without_a_structure() -> None:
+    """Without the structured form, the bounded text is still compared."""
+    reference = _device_snapshot("opc.tcp://old:4840", write_mask="CurrentWrite")
+    candidate = _device_snapshot("opc.tcp://new:4840", write_mask="CurrentWrite")
+    reference.nodes["ns=1;i=7"].device_attributes["DataTypeDefinition"] = "a"
+    candidate.nodes["ns=1;i=7"].device_attributes["DataTypeDefinition"] = "b"
+
+    result = compare_address_spaces(reference, candidate, ComparisonConfig(tolerance="device"))
+
+    assert len(result.changed) == 1
+    assert result.changed[0].attributes[0].attribute == "DataTypeDefinition"
+
+
 def test_reference_edges_outside_the_download_are_counted_not_reported_as_differences() -> None:
     """A reference to a node outside the subtree is not evidence of a difference."""
     reference = _snapshot("opc.tcp://old:4840", _base_nodes())

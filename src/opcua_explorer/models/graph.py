@@ -149,6 +149,12 @@ class NodeRecord:
     type_definition: str | None = None
     type_definition_name: str | None = None
     value: ValueSnapshot | None = None
+    #: Structured, JSON-safe form of the node's ``DataTypeDefinition`` (an
+    #: ``EnumDefinition`` or ``StructureDefinition``), read only when the download
+    #: enables device attributes. ``None`` for a node without one (or without a
+    #: readable one). The comparison uses this to compare type definitions
+    #: field-by-field instead of as opaque text.
+    data_type_definition: dict[str, Any] | None = None
     #: attribute name -> OPC UA StatusCode name for attributes the server refused
     unavailable: dict[str, str] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
@@ -179,6 +185,7 @@ class NodeRecord:
             "type_definition": self.type_definition,
             "type_definition_name": self.type_definition_name,
             "value": None if self.value is None else self.value.to_dict(),
+            "data_type_definition": self.data_type_definition,
             "unavailable_attributes": dict(self.unavailable),
             "device_attributes": dict(self.device_attributes),
             "errors": list(self.errors),

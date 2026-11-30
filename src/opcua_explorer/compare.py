@@ -546,6 +546,12 @@ def _attribute_values(
     if device:
         for name, text in record.device_attributes.items():
             values[name] = text
+        # A DataTypeDefinition is compared field-by-field when the download kept
+        # its structured form; the bounded text (above) is only a fallback for a
+        # side that has no structure (a NodeSet2 model file, an unreadable
+        # definition).
+        if record.data_type_definition is not None:
+            values["DataTypeDefinition"] = record.data_type_definition
     return values
 
 
