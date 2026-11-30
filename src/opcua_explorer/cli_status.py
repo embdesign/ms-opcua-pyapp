@@ -37,12 +37,14 @@ from .cli import (
 )
 from .config import TrustStore
 from .errors import OpcUaExplorerError
+from .exporters import status_log
 from .formatting import format_duration
 from .models import ServerStatusSnapshot
 from .opcua.client_service import OpcUaService
 
-FORMAT = "opcua-status"
-FORMAT_VERSION = 1
+#: The command's document is the shared one, so the Server tab writes the same file.
+FORMAT = status_log.STATUS_LOG_FORMAT
+FORMAT_VERSION = status_log.FORMAT_VERSION
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -114,6 +116,23 @@ def _text(snapshot: ServerStatusSnapshot, *, limits_only: bool) -> str:
     return "\n".join(lines) if lines else "The server returned no status variables."
 
 
+def _print_snapshot(
+    snapshot: ServerStatusSnapshot, *, as_json: bool, limits_only: bool
+) -> None:
+    """Print one snapshot as the shared document or as the operator text."""
+    if as_json:
+        print(
+            json.dumps(
+                status_log.status_log_document(snapshot),
+                indent=2,
+                ensure_ascii=False,
+                default=str,
+            )
+        )
+        return
+    print(_text(snapshot, limits_only=limits_only))
+
+
 async def _run(args: argparse.Namespace) -> int:
     settings = settings_from_args(args)
     trust_store = TrustStore(args.trust_store) if args.trust_store else TrustStore()
@@ -127,17 +146,7 @@ async def _run(args: argparse.Namespace) -> int:
     finally:
         await service.shutdown()
 
-    if args.json:
-        print(
-            json.dumps(
-                {"format": FORMAT, "version": FORMAT_VERSION, "status": snapshot.to_dict()},
-                indent=2,
-                ensure_ascii=False,
-                default=str,
-            )
-        )
-    else:
-        print(_text(snapshot, limits_only=args.limits_only))
+    _print_snapshot(snapshot, as_json=args.json, limits_only=args.limits_only)
     # A state the server never reported is not a failure; an unusable state is.
     return EXIT_OK if snapshot.state not in ("Unknown", "") else EXIT_INVALID_OUTPUT
 

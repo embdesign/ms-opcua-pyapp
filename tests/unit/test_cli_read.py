@@ -20,6 +20,7 @@ class _FakeService:
             attributes=[
                 AttributeResult(attribute="NodeClass", value="Variable"),
                 AttributeResult(attribute="DisplayName", value="Temperature"),
+                AttributeResult(attribute="EngineeringUnits", value="°C", display="°C"),
             ],
         )
 
@@ -51,6 +52,17 @@ async def test_read_attribute_uses_the_node_details() -> None:
 async def test_missing_attribute_is_reported_as_bad() -> None:
     read = await cli_read._read_one(_FakeService(), "i=85", "Description")
     assert read["status"] == "BadAttributeIdInvalid"
+
+
+def test_the_engineering_properties_are_offered() -> None:
+    assert "EngineeringUnits" in cli_read.ATTRIBUTES
+    assert "EURange" in cli_read.ATTRIBUTES
+
+
+async def test_an_engineering_property_comes_from_the_details() -> None:
+    read = await cli_read._read_one(_FakeService(), "i=85", "EngineeringUnits")
+    assert read["value"] == "°C"
+    assert read["status"] == "Good"
 
 
 def test_json_output_is_versioned(capsys) -> None:

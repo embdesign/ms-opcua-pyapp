@@ -87,6 +87,27 @@ UaSession.read(ua.ReadParameters)          -> list[ua.DataValue]
   UserIdentityTokens, TransportProfileUri, SecurityLevel`.
 * `Client.set_security` calls `uacrypto.check_certificate(cert, application_uri, socket.gethostname())` on the
   *client* certificate: the certificate must contain the application URI, otherwise the call fails.
+* **No Part 6 ECC (verified 2026-11-24).** `asyncua.crypto.security_policies` in 2.1.0 — the pinned version and,
+  at the time of writing, the newest release on PyPI — exports only `SecurityPolicy{None, Basic128Rsa15,
+  Basic256, Basic256Sha256, Aes128Sha256RsaOaep, Aes256Sha256RsaPss}`. There is no `SecurityPolicyEcc*`, and
+  `ua.SecurityPolicyType` has no ECC member. ECC endpoints therefore cannot be used at all, and the client only
+  names such policies (`security.PART6_ECC_POLICIES`) in its diagnostics.
+
+## Certificate chains and CRLs (verified 2026-11-24)
+
+* `cryptography` 50.0.2 provides what the offline report needs: `x509.Certificate.verify_directly_issued_by(issuer)`
+  (checks the signature **and** that the issuer is a CA), `x509.Certificate.fingerprint(hashes.SHA256())`,
+  `x509.load_pem_x509_crl` / `load_der_x509_crl`, `CertificateRevocationList.is_signature_valid(public_key)`,
+  `get_revoked_certificate_by_serial_number(serial)`, and `last_update_utc` / `next_update_utc`.
+* A CRL built with `CertificateRevocationListBuilder` **must** have a `next_update` (`sign()` raises
+  `ValueError("A CRL must have a next update time")`), so `next_update_utc` is always a datetime for a valid CRL.
+* `cryptography.x509.verification` (Rust-backed) only offers `PolicyBuilder().build_server_verifier(Subject(...))`
+  and `build_client_verifier()`. Those require a DNS/IP subject, which an OPC UA application instance certificate
+  does not reliably carry (it carries the application URI), so the client does **not** use them: a false "invalid"
+  would be worse than an explicit chain report. Chain building is done with `verify_directly_issued_by` over the
+  certificates the operator stored.
+* There is no OCSP client wired in. `cryptography.x509.ocsp` exists, but a check would need a network request to
+  the responder, which this tool deliberately does not make.
 
 ## Server (demo/tests only)
 
@@ -201,6 +222,52 @@ UaSession.read(ua.ReadParameters)          -> list[ua.DataValue]
 * `ConditionRefresh` stores nothing: it re-publishes conditions the server already retains. It is therefore
   not a write and needs no confirmation dialog, but the project still records a `WriteAuthority`
   (`operator-dialog`) for it and sends it through `write_service.refresh_conditions`.
+
+## Condition state objects (verified 2026-11-22)
+
+* The A&C state variables are **components of the condition object** (`AckedState`,
+  `ConfirmedState`, `EnabledState`, `Retain`), not properties: a browse with `HierarchicalReferences`
+  (forward, subtypes) finds them; a `HasProperty`-only browse does not. The standard BrowseNames are in
+  namespace 0, and there are **no `ua.ObjectIds` constants** for them (`AckedState` etc. are absent), so they
+  must be resolved by browse name, never by an invented NodeId.
+* A TwoState/Condition variable's machine-readable state is its own `Id` property (`HasProperty`, namespace 0):
+  `Id` is a Boolean while `Value` is a LocalizedText. `Retain` is a plain Boolean variable. A condition that
+  does not expose a state (a plain `ConditionType` has no `AckedState`) must be reported as missing.
+* `ConditionName` (String) and `LastSeverity` (UInt16) are ordinary properties of the condition object and can
+  be read in the same batch as the states. The client reads Value attributes through `read_attributes_bulk`.
+* The asyncua demo server has **no condition object**: its `Condition` event type carries
+  `EnabledState/Id` etc. as event fields, so condition-state reads must be tested against a hand-built
+  condition object (the integration test creates one with `add_object` + `add_variable` + `add_property`).
+
+## Stored events (verified 2026-11-22)
+
+* `Session.history_read` with `ua.ReadEventDetails` (`StartTime`, `EndTime`, `NumValuesPerNode`, `Filter`)
+  returns `HistoryData` of type `ua.HistoryEvent` whose `Events` is a list of `ua.HistoryEventFieldList`.
+  Each `EventFields` list holds raw `ua.Variant`s in `SelectClauses` order (`EventType`/`SourceNode` are NodeId,
+  `EventId` ByteString, `Time`/`ReceiveTime` DateTime, `Severity` UInt16, `Message` LocalizedText).
+* `asyncua.common.events.Event.from_event_fields(select_clauses, fields)` rebuilds an `Event` with
+  `data_types`, so the live and stored paths share one notification builder. `ReadEventDetails` always needs a
+  `Filter` (unlike live subscriptions, where `None` is allowed).
+* asyncua's server answers `ReadEventDetails` only when the source is historized:
+  `Server.historize_node_event(node, period, count)` registers it through a `GeneratesEvent` reference lookup;
+  create the event generator **before** calling it, or no event type is found. The in-memory store returns
+  **newest-first** and never returns a continuation point.
+
+## HistoryUpdate (verified 2026-11-22)
+
+* `Session.history_update(params)` takes `ua.HistoryUpdateParameters` with a list of `HistoryUpdateDetails` and
+  returns one `ua.HistoryUpdateResult` per detail (`StatusCode` + `OperationResults`). There is no
+  `Client.history_update` helper beyond the session delegation.
+* `ua.UpdateDataDetails` / `ua.UpdateStructureDataDetails` carry `NodeId`, `PerformInsertReplace` and
+  `UpdateValues` (a list of `ua.DataValue`; `SourceTimestamp` identifies the stored point).
+  `ua.PerformUpdateType` is **Insert=1, Replace=2, Update=3, Remove=4** — there is no Delete member; deleting a
+  raw range is `ua.DeleteRawModifiedDetails` (`NodeId`, `StartTime`, `EndTime`, `IsDeleteModified=False`).
+* asyncua's server has two refusal shapes: `HistoryManager.update_history()` returns `BadNotWritable` per detail
+  for an administrator, while the service-level permission check sends a **ServiceFault `BadUserAccessDenied`**
+  for a `User` role, which the client raises as `ua.UaStatusCodeError`. Both must be reported, never raised.
+* A structure value uses `UpdateStructureDataDetails` and the same `ExtensionObject` encoding as a write; the
+  demo server refuses every update (no history-write support), so the success path is unit-tested with a fake
+  session and the refusal path against the demo server.
 
 ## Server status and diagnostics (verified 2026-11-17)
 
@@ -354,6 +421,24 @@ UaSession.read(ua.ReadParameters)          -> list[ua.DataValue]
 * `MaxAge` is `uint32` (0 = server cache allowed, max = come from the device); a `QSpinBox` is int32, so the GUI
   offers up to 2 147 483 647 while the model accepts the full protocol range.
 
+## Engineering units and value range (verified 2026-11-24)
+
+* An analog item's unit and range are **properties**, not attributes: `EngineeringUnits` (DataType
+  `EUInformation`, `ua.ObjectIds.EUInformation = 887`) and `EURange` (DataType `Range`, `ua.ObjectIds.Range =
+  884`), both with a BrowseName in namespace 0. The declaration NodeIds (`ua.ObjectIds.BaseAnalogType_EngineeringUnits
+  = 17569`, `BaseAnalogType_EURange = 17568`, `AnalogItemType_EURange = 2369`) belong to the type's property
+  declarations; an **instance** property gets a server-assigned NodeId, so it must be found by browsing
+  `HasProperty` and matching the BrowseName — reading a well-known NodeId would read the type, not the node.
+* `ua.EUInformation(NamespaceUri, UnitId, DisplayName, Description)` and `ua.Range(Low, High)` are slotted
+  generated classes; `DisplayName`/`Description` are `ua.LocalizedText` (`.Text`).
+* `session.read(...)` decodes an `ExtensionObject` whose TypeId is a known standard DataType into those classes
+  (verified against the demo server with `datatype=ua.ObjectIds.EUInformation, varianttype=ExtensionObject`), so
+  no manual `ExtensionObject` body decoding is needed. A server may still return a `Null` value or a Bad status;
+  a Good status with a value of another type is reported by the client as `DecodeError`.
+* `Node.add_property(..., varianttype=ua.VariantType.ExtensionObject, datatype=...)` is how the demo server (and
+  tests) create the properties; a plain DataVariable can carry them too — nothing about the read depends on the
+  node's TypeDefinition.
+
 ## Interactive write and method call (verified 2026-11-18)
 
 * `Node.write_value(ua.DataValue(ua.Variant(value, variant_type)))` sends one `WriteRequest`; a Bad result raises
@@ -368,6 +453,21 @@ UaSession.read(ua.ReadParameters)          -> list[ua.DataValue]
   empty signature is a normal result, not an error.
 * A Good service result is not proof of effect: the project always reads the value back and compares it, and
   reports a differing read-back as a failure.
+
+## NodeSet2 import (verified 2026-11-25)
+
+* The `UANodeSet` schema (`http://opcfoundation.org/UA/2011/03/UANodeSet.xsd`) gives defaults for the attributes
+  a comparison needs: `ValueRank` = **-1** and `AccessLevel` / `UserAccessLevel` = **1** (`CurrentRead`). An
+  absent attribute therefore means that value, not "unknown".
+* asyncua's `XmlExporter` omits exactly those defaults: `ValueRank` is only written when it is `!= -1`, and
+  `AccessLevel`/`UserAccessLevel` only when they are neither `0` nor `CurrentRead`. Consequence: an
+  asyncua-written file cannot express an access level of 0 (it collapses 0 and 1), so the loader reads 1 for an
+  absent attribute and the live side remains the authority on `0`.
+* Values are written as `uax:` elements (`<uax:Double>`, `<uax:ListOfDouble>`, `<uax:ExtensionObject>` …) in
+  `http://opcfoundation.org/UA/2008/02/Types.xsd`; the file also carries an `<Aliases>` block, so
+  `DataType="Double"` and `ReferenceType="HasProperty"` must be resolved before they are NodeIds.
+* `xml.etree.ElementTree` does not resolve external entities, but it does expand internal ones, so the loader
+  refuses any document containing `<!DOCTYPE` or `<!ENTITY` rather than relying on parser defaults.
 
 ## NodeSet2 export
 
@@ -476,6 +576,31 @@ The command adds **no new asyncua API**: it calls `OpcUaService.discover()`, `co
   must be refused or mapped explicitly.
 * The asyncua demo server implements the service; the web of virtual nodes makes it a real end-to-end test
   (`tests/integration/test_path_resolution.py`).
+
+## Device files (OPC UA Part 20 `FileType`, verified 2026-11-27)
+
+* `ua.ObjectIds.FileType` is `i=11575`; the standard method ids exist
+  (`FileType_Open`, `FileType_Read`, `FileType_Write`, `FileType_Close`, `FileType_GetPosition`,
+  `FileType_SetPosition`) — but an **instance** gets its own method NodeIds, so the client resolves
+  `Open`/`Read`/`Write`/`Close` from the object's components by BrowseName (namespace 0) and never assumes the
+  standard ids.
+* `ua.OpenFileMode` is an `IntEnum`: `Read=1`, `Write=2`, `EraseExisting=4`, `Append=8`. A write that should not
+  leave the old tail behind opens with `Write | EraseExisting` (6).
+* Method signatures (Part 20): `Open(Mode: Byte) -> FileHandle: UInt32`; `Close(FileHandle: UInt32)`;
+  `Read(FileHandle: UInt32, Length: Int32) -> Data: ByteString`; `Write(FileHandle: UInt32, Data: ByteString)`;
+  `GetPosition(FileHandle) -> UInt64`; `SetPosition(FileHandle, Position: UInt64)`. `Size` is **UInt64** and
+  `OpenCount` is **UInt16** — writing a plain Python `int` into either is encoded as `Int64` and refused with
+  `BadTypeMismatch` (the demo server writes them as `ua.Variant(value, VariantType.UInt64/UInt16)`).
+* `Node.call_method` returns the raw `OutputArguments`: `None` for no output, **the `ua.Variant` itself** for one
+  output, a list for several — so a single output must be unwrapped with `.Value`.
+* `call_method(parent, methodid, *args)` accepts `ua.Variant` arguments as they are; plain Python values are
+  converted by inference, which is why `write_service.prepare_call` now builds
+  `ua.Variant(value, declared_variant_type)` (`PreparedCall.variants`) and `send_prepared_call` sends those.
+* Server side (demo/tests only): instantiating `FileType` with `add_object(..., objecttype=ua.ObjectIds.FileType)`
+  creates the mandatory children (all six methods plus `Size`/`Writable`/`UserWritable`/`OpenCount`/`MimeType`/…)
+  **without** callbacks, with NodeIds derived from the parent (`ns=2;s=DeviceConfig.Open`) and BrowseNames in
+  namespace 0; `Server.link_method(node, callback)` binds a Python callback afterwards. `add_method` on the same
+  object fails with `BadNodeIdExists` because instantiation already created those children.
 
 ## Qt stability: the PySide6 pin (verified 2026-11-15)
 

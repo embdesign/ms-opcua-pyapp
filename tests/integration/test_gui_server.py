@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 
 from opcua_explorer.config import AppSettings, TrustStore
@@ -91,3 +92,54 @@ def test_server_tab_shows_status_limits_and_the_monitor(qapp, tmp_path) -> None:
         runner.run_until_complete(service.shutdown, timeout=8.0)
         runner.stop()
         stop_demo_server(server)
+
+
+def test_server_tab_exports_the_snapshot_as_the_cli_document(qapp, tmp_path, monkeypatch) -> None:
+    """The export is the snapshot the page shows - no session, no second read."""
+    from PySide6.QtWidgets import QFileDialog
+
+    from opcua_explorer.exporters.status_log import status_log_document
+    from opcua_explorer.models import ServerStatusSnapshot
+
+    runner = AsyncRunner()
+    runner.start()
+    service = OpcUaService(trust_store=TrustStore(tmp_path / "trust.json"))
+    window = MainWindow(runner, service, AppSettings())
+    try:
+        tab = window.server_tab
+        window.show_tab(tab)
+        assert tab.export_btn.isEnabled() is False
+
+        snapshot = ServerStatusSnapshot(
+            state="Running",
+            uptime_seconds=42.0,
+            counters={"CurrentSessionCount": 1},
+            limits={"MaxNodesPerRead": 10000},
+        )
+        tab._snapshot = snapshot
+        tab._fill(snapshot)
+        qapp.processEvents()
+        assert tab.export_btn.isEnabled() is True
+
+        target = tmp_path / "status.json"
+        monkeypatch.setattr(
+            QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), "JSON (*.json)")
+        )
+        tab.export_btn.click()
+        deadline = time.monotonic() + 20
+        while "Exported" not in tab.status_label.text() and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.03)
+
+        assert target.exists(), tab.status_label.text()
+        assert json.loads(target.read_text(encoding="utf-8")) == status_log_document(snapshot)
+        assert "Exported the server snapshot" in tab.status_label.text()
+        # Exporting is a local file write: still no session.
+        assert service.is_connected is False
+        # A disconnect drops the snapshot, and with it the export.
+        tab.set_connected(False)
+        assert tab.export_btn.isEnabled() is False
+    finally:
+        window.shutdown()
+        runner.run_until_complete(service.shutdown, timeout=8.0)
+        runner.stop()

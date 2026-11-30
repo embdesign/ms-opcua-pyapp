@@ -1,7 +1,7 @@
 {
   "format": "opcua-nodeset2-export",
   "format_version": 1,
-  "generated_at_utc": "2026-11-22T11:15:52.045Z",
+  "generated_at_utc": "2026-11-24T09:45:16.580Z",
   "path": "demo-nodeset2.xml",
   "configuration": {
     "include_values": false,
@@ -10,7 +10,7 @@
     "pretty": true,
     "schema_path": null
   },
-  "nodes_written": 20,
+  "nodes_written": 22,
   "node_ids_written": [
     "ns=2;i=1",
     "ns=2;i=2",
@@ -29,6 +29,8 @@
     "ns=2;s=Speed",
     "ns=2;s=Start",
     "ns=2;s=Temperature",
+    "ns=2;s=Temperature.EURange",
+    "ns=2;s=Temperature.EngineeringUnits",
     "ns=2;s=Timestamp",
     "ns=3;s=Extra",
     "ns=3;s=ExtraValue"
@@ -824,6 +826,7 @@
     "i=868",
     "i=874",
     "i=884",
+    "i=887",
     "i=890",
     "i=8912",
     "i=9",
@@ -853,16 +856,16 @@
     "Values are not included except for 2 method argument property (InputArguments / OutputArguments) required to call the methods."
   ],
   "summary": {
-    "nodes_written": 20,
+    "nodes_written": 22,
     "dependency_nodes_added": 0,
-    "standard_dependencies": 780,
+    "standard_dependencies": 781,
     "missing_dependencies": 0,
     "unsupported_data_types": 0,
     "argument_values_written": 2,
     "dangling_references": 0,
     "validation": "not-validated",
     "schema_validation": "not-requested",
-    "bytes_written": 12350,
-    "duration_seconds": 0.288
+    "bytes_written": 13450,
+    "duration_seconds": 0.11
   }
 }

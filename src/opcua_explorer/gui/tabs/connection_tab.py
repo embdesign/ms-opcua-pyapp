@@ -34,26 +34,37 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...config import AppSettings, ConnectionProfile, ConnectionSettings
+from ...certificate_creation import CertificateCreationError, create_certificate, planned_paths
+from ...config import AppSettings, ConnectionProfile, ConnectionSettings, config_dir
 from ...errors import EndpointNotAdvertisedError
 from ...models import ConnectionInfo, DiscoveryResult
+from ...opcua.certificate_chain import certificate_pem, inspect_certificate_chain
 from ...opcua.client_service import OpcUaService
 from ...opcua.security import (
     all_policies,
+    check_client_certificate,
     is_secure,
     policy_from_uri,
     security_warnings,
     select_endpoint,
     summarize_certificate,
 )
-from ...operator_text import connection_diagnostics_text
+from ...operator_text import (
+    client_certificate_confirmation,
+    client_certificate_warning,
+    connection_diagnostics_text,
+)
 from ..async_runner import AsyncRunner, TaskHandle
 from ..tab_notice import TabNotice
+from ..table_clipboard import install_copy_support
 from ..theme import mono_font, set_chip_state
+from .client_certificate_dialog import ClientCertificateDialog
 from .connection_dialogs import CertificateReviewDialog, TrustStoreDialog
 from .server_directory_dialog import ServerDirectoryDialog
 
 _logger = logging.getLogger(__name__)
+
+_ENDPOINTS_HINT = "Select a row to use its security policy and message security mode."
 
 
 class ConnectionTab(QWidget):
@@ -76,6 +87,12 @@ class ConnectionTab(QWidget):
         self._settings = settings
         self._handle: TaskHandle | None = None
         self._state_handle: TaskHandle | None = None
+        #: Handle of a running certificate creation, so a closing tab can drop its result.
+        self._certificate_handle: TaskHandle | None = None
+        #: Handle of the pre-connect client-certificate check.
+        self._cert_check_handle: TaskHandle | None = None
+        #: Set by :meth:`shutdown`; a late result must not touch deleted widgets.
+        self._closed = False
         self._pending: ConnectionSettings | None = None
         self._connect_after_discovery = False
         self._discovery: DiscoveryResult | None = None
@@ -278,7 +295,22 @@ class ConnectionTab(QWidget):
 
         cert_layout.addWidget(QLabel("Key password:"), 2, 0)
         cert_layout.addWidget(self.key_password_edit, 2, 1, 1, 2)
+
+        self.create_cert_btn = QPushButton("Create certificate…")
+        self.create_cert_btn.setToolTip(
+            "Creates a self-signed client certificate or a certificate signing request on this computer, "
+            "with this application URI as subjectAltName. Nothing is installed on a server."
+        )
+        self.create_cert_btn.clicked.connect(self._on_create_certificate)
+        cert_layout.addWidget(self.create_cert_btn, 3, 0, 1, 3)
         layout.addWidget(cert_box)
+
+        self.cert_result_label = QLabel()
+        self.cert_result_label.setObjectName("hintLabel")
+        self.cert_result_label.setWordWrap(True)
+        self.cert_result_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.cert_result_label.hide()
+        layout.addWidget(self.cert_result_label)
 
         uri_note = QLabel(
             "The client certificate must contain this application URI as a subjectAltName URI, "
@@ -378,9 +410,11 @@ class ConnectionTab(QWidget):
 
         endpoints_box = QGroupBox("Advertised endpoints")
         endpoints_layout = QVBoxLayout(endpoints_box)
-        hint = QLabel("Select a row to use its security policy and message security mode.")
-        hint.setObjectName("hintLabel")
-        endpoints_layout.addWidget(hint)
+        # Kept as an attribute: a copy reports its own result here instead of
+        # overwriting the connection-state chip, which must stay truthful.
+        self.endpoints_hint = QLabel(_ENDPOINTS_HINT)
+        self.endpoints_hint.setObjectName("hintLabel")
+        endpoints_layout.addWidget(self.endpoints_hint)
 
         self.endpoints_table = QTableWidget(0, 6)
         self.endpoints_table.setHorizontalHeaderLabels(
@@ -391,11 +425,15 @@ class ConnectionTab(QWidget):
         self.endpoints_table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.endpoints_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.endpoints_table.setAlternatingRowColors(True)
+        self.endpoints_table.setToolTip(
+            "Ctrl+C copies the selected row; the context menu also copies all rows as tab-separated text."
+        )
         header = self.endpoints_table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         for index in range(1, 6):
             header.setSectionResizeMode(index, QHeaderView.ResizeToContents)
         self.endpoints_table.itemSelectionChanged.connect(self._on_endpoint_selected)
+        install_copy_support(self.endpoints_table, on_copied=self._on_endpoints_copied)
         endpoints_layout.addWidget(self.endpoints_table, 1)
         layout.addWidget(endpoints_box, 3)
 
@@ -424,6 +462,80 @@ class ConnectionTab(QWidget):
         path, _ = QFileDialog.getOpenFileName(self, "Select file", str(Path.home()), filter_text)
         if path:
             target.setText(path)
+
+    # -- client certificate creation ---------------------------------------
+    def _on_create_certificate(self) -> None:
+        """Create a self-signed certificate or a CSR locally, after a confirmation."""
+        default_folder = str(config_dir() / "client-certificate")
+        spec = ClientCertificateDialog.ask(
+            self,
+            common_name="opcua-explorer-client",
+            application_uri=self._application_uri,
+            output_dir=default_folder,
+        )
+        if spec is None:
+            return
+        try:
+            main_file, key_file = planned_paths(spec)
+        except CertificateCreationError as exc:
+            self._show_error(str(exc))
+            return
+        text = client_certificate_confirmation(
+            mode=spec.mode,
+            common_name=spec.common_name,
+            application_uri=spec.application_uri,
+            validity_days=spec.validity_days,
+            key_size=spec.key_size,
+            files=[str(main_file), str(key_file)],
+        )
+        answer = QMessageBox.question(
+            self,
+            "Create client certificate",
+            text,
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            self._set_certificate_result("Certificate creation was cancelled; nothing was written.")
+            return
+
+        self.create_cert_btn.setEnabled(False)
+        self.cert_result_label.hide()
+        # RSA key generation and two file writes are short blocking work: they run
+        # on the worker loop's executor, never on the GUI thread.
+        self._certificate_handle = self._runner.submit_call(
+            create_certificate,
+            spec,
+            on_done=self._on_certificate_created,
+            on_error=self._on_certificate_failed,
+        )
+
+    def _on_certificate_created(self, files: Any) -> None:
+        if self._closed:
+            return
+        self._certificate_handle = None
+        self.create_cert_btn.setEnabled(True)
+        if files.certificate_path:
+            self.cert_edit.setText(files.certificate_path)
+            self.key_edit.setText(files.key_path)
+        else:
+            # A CSR is not a certificate: the key is set, the certificate field is
+            # left alone until the CA issued one from the request.
+            self.key_edit.setText(files.key_path)
+        self._set_certificate_result(files.summary_text())
+        self.error_label.hide()
+
+    def _on_certificate_failed(self, message: str) -> None:
+        if self._closed:
+            return
+        self._certificate_handle = None
+        self.create_cert_btn.setEnabled(True)
+        self._show_error(f"Creating the client certificate failed: {message}")
+
+    def _set_certificate_result(self, text: str) -> None:
+        """Show the outcome (paths and SHA-256) next to the certificate fields."""
+        self.cert_result_label.setText(text)
+        self.cert_result_label.show()
 
     def _copy_text(self, text: str) -> None:
         from PySide6.QtWidgets import QApplication
@@ -587,11 +699,79 @@ class ConnectionTab(QWidget):
         self._start_discovery(connect_after=False)
 
     def _on_connect(self) -> None:
-        self._start_discovery(connect_after=True)
-
-    def _start_discovery(self, *, connect_after: bool) -> None:
+        """Check the selected client certificate locally, then discover and connect."""
         settings = self._collect_settings()
         problems = settings.validate(require_server_certificate=False)
+        if problems:
+            self._show_error(" ".join(problems))
+            return
+        if not settings.client_certificate_path:
+            self._start_discovery(connect_after=True, settings=settings)
+            return
+        # Parsing the pair is file work, so it runs off the GUI thread like every
+        # other file operation of this window.
+        self._set_busy(True, "Checking the client certificate…")
+        self._cert_check_handle = self._runner.submit_call(
+            check_client_certificate,
+            settings.client_certificate_path,
+            settings.client_private_key_path,
+            password=settings.private_key_password or "",
+            application_uri=self._application_uri,
+            on_done=self._on_client_certificate_checked,
+            on_error=self._on_client_certificate_check_failed,
+        )
+
+    def _on_client_certificate_checked(self, check: Any) -> None:
+        if self._closed:
+            return
+        self._cert_check_handle = None
+        self._set_busy_controls_idle()
+        self._show_certificate_note(check)
+        settings = self._collect_settings()
+        if not check.ok:
+            answer = QMessageBox.warning(
+                self,
+                "Client certificate problem",
+                client_certificate_warning(
+                    endpoint_url=settings.endpoint_url,
+                    subject=check.subject,
+                    not_after=check.not_after,
+                    problems=check.problems,
+                ),
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                set_chip_state(self.status_chip, "disconnected")
+                self.status_chip.setText("Connect cancelled")
+                return
+        self._start_discovery(connect_after=True, settings=settings)
+
+    def _on_client_certificate_check_failed(self, message: str) -> None:
+        if self._closed:
+            return
+        self._cert_check_handle = None
+        self._set_busy_controls_idle()
+        self._show_error(f"The client certificate could not be checked: {message}")
+
+    def _show_certificate_note(self, check: Any) -> None:
+        """Show what was parsed about the selected client certificate, next to its fields."""
+        if not check.certificate_path:
+            self.cert_result_label.hide()
+            return
+        prefix = "\u26a0 " if check.problems else ""
+        self.cert_result_label.setText(prefix + check.summary_text())
+        self.cert_result_label.show()
+
+    def _start_discovery(
+        self, *, connect_after: bool, settings: ConnectionSettings | None = None
+    ) -> None:
+        settings = settings or self._collect_settings()
+        # GetEndpoints is a channel-level read on SecurityPolicy#None: a client
+        # certificate, a key or an identity is needed to *connect*, never to look
+        # at the list. Validating them here made a read-only Discover press fail
+        # right after a secure endpoint row had been selected.
+        problems = settings.validate(require_server_certificate=False, require_client_credentials=False)
         if problems:
             self._show_error(" ".join(problems))
             return
@@ -599,6 +779,10 @@ class ConnectionTab(QWidget):
         self._pending = settings
         self._connect_after_discovery = connect_after
         self._set_busy(True, "Discovering endpoints…")
+        # The table only ever shows the answer of one request: withdraw what the
+        # previous one listed while this endpoint is asked, so a failed attempt
+        # cannot leave another server's rows standing under this URL.
+        self._clear_endpoints(f"Reading the advertised endpoints of {settings.endpoint_url}…")
         self._handle = self._runner.submit(
             lambda: self._service.discover(
                 settings.endpoint_url,
@@ -606,7 +790,7 @@ class ConnectionTab(QWidget):
                 connect_timeout=settings.connect_timeout,
             ),
             on_done=self._on_discovered,
-            on_error=self._on_error,
+            on_error=self._on_discovery_error,
         )
 
     def _on_discovered(self, discovery: DiscoveryResult) -> None:
@@ -622,6 +806,25 @@ class ConnectionTab(QWidget):
         set_chip_state(self.status_chip, "disconnected")
         self.status_chip.setText(f"{len(discovery.endpoints)} endpoint(s) discovered")
         self._render_diagnostics(discovery=discovery)
+
+    def _on_discovery_error(self, message: str) -> None:
+        """A failed discovery leaves no list behind, only a statement about this URL."""
+        attempted = self._pending.endpoint_url if self._pending is not None else self.url_edit.text().strip()
+        self._clear_endpoints(
+            f"Discovery failed; no advertised endpoints are known for {attempted or 'this endpoint'}."
+        )
+        self._on_error(message)
+
+    def _clear_endpoints(self, hint: str) -> None:
+        """Withdraw the advertised endpoints; ``hint`` says what is known instead."""
+        self._discovery = None
+        table = self.endpoints_table
+        table.blockSignals(True)
+        table.setRowCount(0)
+        table.blockSignals(False)
+        self.endpoints_hint.setText(hint)
+        # A live session keeps its diagnostics: only the discovery view is withdrawn.
+        self._refresh_diagnostics()
 
     def _continue_connect(self, discovery: DiscoveryResult) -> None:
         settings = self._pending
@@ -647,11 +850,18 @@ class ConnectionTab(QWidget):
                 return
             if not self._service.trust_store.is_trusted(fingerprint):
                 known = self._service.trust_store.get(summary.sha256 or "")
+                trust_store = self._service.trust_store
+                report = inspect_certificate_chain(
+                    endpoint.certificate_der,
+                    trusted_pems=trust_store.chain_pems,
+                    crl_pems=trust_store.crl_pems,
+                )
                 approved = CertificateReviewDialog.ask(
                     self,
                     endpoint,
                     summary,
                     replacing_fingerprint=known.subject if known else None,
+                    report=report,
                 )
                 if not approved:
                     _logger.info("Connection cancelled by the operator: server certificate not approved")
@@ -659,14 +869,18 @@ class ConnectionTab(QWidget):
                     set_chip_state(self.status_chip, "disconnected")
                     self.status_chip.setText("Disconnected (certificate not approved)")
                     return
-                self._service.trust_store.add(
+                trust_store.add(
                     fingerprint,
                     subject=summary.subject,
                     endpoint_url=endpoint.endpoint_url,
                     not_after=summary.not_after,
+                    pem=certificate_pem(endpoint.certificate_der),
                 )
                 _logger.info(
-                    "Approved server certificate %s… for %s", (summary.sha256 or "")[:16], endpoint.endpoint_url
+                    "Approved server certificate %s… for %s (%s)",
+                    (summary.sha256 or "")[:16],
+                    endpoint.endpoint_url,
+                    report.status,
                 )
             settings.server_certificate_der = endpoint.certificate_der
 
@@ -727,6 +941,17 @@ class ConnectionTab(QWidget):
             _logger.info("Cancelling the current connection operation")
             self._handle.cancel()
             self._handle = None
+            # The runner drops the callbacks of a cancelled task, so nothing else will
+            # arrive for this request: the tab restores its own idle state.
+            if not self._connect_after_discovery:
+                self._clear_endpoints("Discovery cancelled; no advertised endpoints are shown.")
+            self._set_busy_controls_idle()
+            self._set_connected_ui(self._service.is_connected)
+            if self._service.is_connected:
+                self.status_chip.setText(self._connected_chip_text())
+            else:
+                set_chip_state(self.status_chip, "disconnected")
+                self.status_chip.setText("Cancelled")
 
     def _on_error(self, message: str) -> None:
         _logger.warning("Connection error: %s", message)
@@ -734,7 +959,16 @@ class ConnectionTab(QWidget):
         self._show_error(message)
 
     # -- endpoints table ---------------------------------------------------
+    def _on_endpoints_copied(self, rows: int, columns: int) -> None:
+        if rows:
+            self.endpoints_hint.setText(
+                f"Copied {rows} row(s) × {columns} column(s) to the clipboard as tab-separated text."
+            )
+        else:
+            self.endpoints_hint.setText("Select a row first, or use Copy all rows in the context menu.")
+
     def _fill_endpoints(self, discovery: DiscoveryResult) -> None:
+        self.endpoints_hint.setText(_ENDPOINTS_HINT)
         table = self.endpoints_table
         table.blockSignals(True)
         table.setRowCount(len(discovery.endpoints))
@@ -970,6 +1204,13 @@ class ConnectionTab(QWidget):
 
     # -- shutdown ----------------------------------------------------------
     def shutdown(self) -> None:
+        self._closed = True
         self._state_timer.stop()
         if self._handle is not None:
             self._handle.cancel()
+        if self._certificate_handle is not None:
+            self._certificate_handle.cancel()
+            self._certificate_handle = None
+        if self._cert_check_handle is not None:
+            self._cert_check_handle.cancel()
+            self._cert_check_handle = None

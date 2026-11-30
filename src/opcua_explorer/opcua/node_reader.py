@@ -19,6 +19,7 @@ from ..models import (
     AttributeResult,
     BrowseOptions,
     ChildEntry,
+    EngineeringContext,
     NodeDetails,
     ReferenceInfo,
     ValueReadOptions,
@@ -26,6 +27,7 @@ from ..models import (
     ValueSnapshot,
 )
 from .attributes import (
+    VARIABLE_NODE_CLASSES,
     AttributeSpec,
     read_attributes_bulk,
     read_node_attributes,
@@ -33,6 +35,7 @@ from .attributes import (
 )
 from .browse import browse_children as browse_children_impl
 from .browse import browse_many, resolve_browse_names
+from .engineering import read_engineering_context
 from .node_ids import normalise_node_id
 from .path_support import PathRequest, PathResolution, resolve_paths
 from .ua_names import node_class_name
@@ -88,6 +91,13 @@ class NodeReader:
             namespace_uri_of=self._namespace_index().get,
         )
 
+        # Units and value range live in the node's own properties, not in an
+        # attribute, so they need one Browse and one Read of their own.
+        engineering: EngineeringContext | None = None
+        if record.node_class in VARIABLE_NODE_CLASSES:
+            engineering = await read_engineering_context(session, node_id_string)
+            attributes.extend(engineering.attribute_rows())
+
         references = await self._read_references(session, node_id_string, record)
 
         # Human-readable names for the DataType and TypeDefinition columns.
@@ -109,6 +119,7 @@ class NodeReader:
             record=record,
             attributes=self._detail_attributes(record, attributes),
             references=references,
+            engineering=engineering,
         )
 
     @staticmethod

@@ -45,10 +45,12 @@ from ..models import AddressSpace, iso_utc, utc_now
 
 FORMAT_NAME = "opcua-address-space-snapshot"
 # Version 2 adds the optional ``device_attributes`` map per node and
-# ``traversal.include_device_attributes``. Version 1 documents keep loading.
-FORMAT_VERSION = 2
+# ``traversal.include_device_attributes``. Version 3 adds the optional
+# ``data_type_definition`` structured field per node. Version 1 and 2 documents
+# keep loading.
+FORMAT_VERSION = 3
 #: Versions this build can still read.
-READABLE_FORMAT_VERSIONS = (1, 2)
+READABLE_FORMAT_VERSIONS = (1, 2, 3)
 
 
 @dataclass(slots=True)

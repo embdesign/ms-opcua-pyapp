@@ -131,6 +131,12 @@ def _node_record(node_id: str, raw: Any) -> NodeRecord:
     record.type_definition = _text(data.get("type_definition"))
     record.type_definition_name = _text(data.get("type_definition_name"))
     record.value = _value_snapshot(data.get("value"))
+    definition = data.get("data_type_definition")
+    record.data_type_definition = dict(definition) if isinstance(definition, Mapping) else None
+    arguments = data.get("method_arguments")
+    record.method_arguments = (
+        [dict(item) for item in arguments if isinstance(item, Mapping)] if isinstance(arguments, list) else None
+    )
     record.unavailable = {
         str(name): str(status) for name, status in (data.get("unavailable_attributes") or {}).items()
     }
@@ -188,7 +194,8 @@ def snapshot_from_document(document: Any, *, name: str | None = None) -> Address
             )
         )
 
-    source_document = data.get("source") if isinstance(data.get("source"), Mapping) else {}
+    source_raw = data.get("source")
+    source_document: Mapping[str, Any] = source_raw if isinstance(source_raw, Mapping) else {}
     endpoint_url = _text(source_document.get("endpoint_url")) or name or "imported snapshot"
     snapshot = AddressSpace(
         endpoint_url=endpoint_url,
@@ -212,7 +219,8 @@ def snapshot_from_document(document: Any, *, name: str | None = None) -> Address
     )
     # ``summary`` is the only place that records whether the download was cut short;
     # without it a truncated export would look like a complete model.
-    summary_document = data.get("summary") if isinstance(data.get("summary"), Mapping) else {}
+    summary_raw = data.get("summary")
+    summary_document: Mapping[str, Any] = summary_raw if isinstance(summary_raw, Mapping) else {}
     snapshot.limits_hit = [str(item) for item in summary_document.get("limits_hit") or ()]
     snapshot.cancelled = bool(summary_document.get("cancelled"))
     snapshot.finished_at = snapshot.started_at

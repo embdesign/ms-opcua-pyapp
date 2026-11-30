@@ -16,6 +16,7 @@ in one module per feature cluster:
 * ``functional_tests`` - ``TestConfig`` / ``TestRun`` and the check vocabulary
 * ``monitor`` - live data-change subscription records
 * ``events`` - event subscription records
+* ``certificates`` - local client-certificate creation request and result
 * ``history`` - raw history read records
 * ``server_status`` - read-only server diagnostics snapshot
 * ``sequences`` - operator-written sequence documents and run results
@@ -23,6 +24,16 @@ in one module per feature cluster:
 
 from __future__ import annotations
 
+from .certificates import (
+    CERTIFICATE_MODES,
+    CHAIN_STATUSES,
+    REVOCATION_STATUSES,
+    CertificateChainReport,
+    CertificateFiles,
+    CertificateSpec,
+    ChainLink,
+    RevocationCheck,
+)
 from .common import (
     STATUS_CANCELLED,
     STATUS_FAILED,
@@ -41,17 +52,28 @@ from .discovery import (
     ServerDiscoveryResult,
 )
 from .events import (
+    CONDITION_ACTION_LABELS,
+    CONDITION_ACTION_METHODS,
+    CONDITION_ACTIONS,
     CONDITION_REFRESH_METHOD_ID,
+    CONDITION_STATE_PROPERTIES,
+    CONDITION_SUMMARY_PROPERTIES,
     CONDITION_TYPE_NODE_ID,
     EVENT_FIELD_CHAR_LIMIT,
     REFRESH_END_EVENT_TYPE_ID,
     REFRESH_START_EVENT_TYPE_ID,
     ConditionRefreshResult,
+    ConditionState,
+    ConditionStateSnapshot,
     EventConfig,
+    EventHistoryConfig,
+    EventHistoryResult,
     EventNotification,
     EventSourceInfo,
     EventStart,
+    condition_action_label,
 )
+from .files import FILE_DIRECTIONS, FileTransfer
 from .functional_tests import (
     FUNCTIONAL_TEST_DISCLAIMER,
     TestCheck,
@@ -76,7 +98,15 @@ from .graph import (
     TraversalProgress,
     ValueSnapshot,
 )
-from .history import HISTORY_AGGREGATES, HistoryConfig, HistoryResult
+from .history import (
+    HISTORY_AGGREGATES,
+    HISTORY_UPDATE_ACTIONS,
+    HistoryConfig,
+    HistoryResult,
+    HistoryUpdateConfig,
+    HistoryUpdateEntry,
+    HistoryUpdateOutcome,
+)
 from .monitor import (
     DATA_CHANGE_TRIGGERS,
     DEADBAND_TYPES,
@@ -113,7 +143,7 @@ from .sequences import (
     SequenceStepResult,
 )
 from .server_status import ServerStatusSnapshot
-from .values import TIMESTAMPS_TO_RETURN, ValueReadOptions, ValueReadResult
+from .values import TIMESTAMPS_TO_RETURN, EngineeringContext, ValueReadOptions, ValueReadResult
 from .writes import (
     AUTHORITY_OPERATOR_DIALOG,
     AUTHORITY_SEQUENCE_DOCUMENT,
@@ -136,9 +166,23 @@ __all__ = [
     "BROWSE_NODE_CLASSES",
     "BROWSE_REFERENCE_TYPES",
     "BrowseOptions",
+    "CERTIFICATE_MODES",
+    "CHAIN_STATUSES",
+    "REVOCATION_STATUSES",
+    "CONDITION_ACTION_LABELS",
+    "CONDITION_ACTION_METHODS",
+    "CONDITION_ACTIONS",
     "CONDITION_REFRESH_METHOD_ID",
+    "CONDITION_STATE_PROPERTIES",
+    "CONDITION_SUMMARY_PROPERTIES",
     "CONDITION_TYPE_NODE_ID",
+    "ConditionState",
+    "ConditionStateSnapshot",
     "CREATABLE_NODE_CLASSES",
+    "CertificateChainReport",
+    "CertificateFiles",
+    "CertificateSpec",
+    "ChainLink",
     "ChildEntry",
     "ConditionRefreshResult",
     "ConnectionInfo",
@@ -150,14 +194,23 @@ __all__ = [
     "EVENT_FIELD_CHAR_LIMIT",
     "Edge",
     "EndpointInfo",
+    "EngineeringContext",
     "EventConfig",
+    "EventHistoryConfig",
+    "EventHistoryResult",
     "EventNotification",
     "EventSourceInfo",
     "EventStart",
+    "FILE_DIRECTIONS",
     "FUNCTIONAL_TEST_DISCLAIMER",
+    "FileTransfer",
     "HISTORY_AGGREGATES",
+    "HISTORY_UPDATE_ACTIONS",
     "HistoryConfig",
     "HistoryResult",
+    "HistoryUpdateConfig",
+    "HistoryUpdateEntry",
+    "HistoryUpdateOutcome",
     "KEEPALIVE_ABORT",
     "KEEPALIVE_WARN",
     "MONITOR_VALUE_CHAR_LIMIT",
@@ -182,6 +235,7 @@ __all__ = [
     "REFRESH_END_EVENT_TYPE_ID",
     "REFRESH_START_EVENT_TYPE_ID",
     "ReferenceInfo",
+    "RevocationCheck",
     "SEQUENCE_FORMAT",
     "SEQUENCE_STEP_KINDS",
     "SEQUENCE_VERSION",
@@ -217,6 +271,7 @@ __all__ = [
     "WRITABLE_TEXT_ATTRIBUTES",
     "WriteAuthority",
     "WriteTarget",
+    "condition_action_label",
     "iso_utc",
     "utc_now",
 ]

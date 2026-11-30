@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from PySide6.QtWidgets import QInputDialog, QMessageBox
@@ -16,6 +17,42 @@ from opcua_explorer.opcua.client_service import OpcUaService
 from opcua_explorer.opcua.write_service import CallOutcome
 
 from .gui_support import connect_window, free_port, start_demo_server, stop_demo_server
+
+
+def test_events_tab_reads_stored_events_and_marks_them(qapp, tmp_path) -> None:
+    port = free_port()
+    server = start_demo_server(port, "--event-history", "--event-interval", "0.3", "--no-updates")
+    runner = AsyncRunner()
+    runner.start()
+    service = OpcUaService(trust_store=TrustStore(tmp_path / "trust.json"))
+    window = MainWindow(runner, service, AppSettings())
+    try:
+        connect_window(window, port, qapp)
+        tab = window.events_tab
+        window.show_tab(tab)
+        # Give the demo a moment to historize a few events.
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.03)
+
+        tab.history_options.set_visible(True)
+        tab.read_history_btn.click()
+        deadline = time.monotonic() + 30
+        while tab._stored_events == 0 and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.03)
+
+        assert tab._stored_events > 0, tab.status_label.text()
+        assert tab.events_table.rowCount() > 0
+        assert tab.events_table.item(0, 0).text() == "stored"
+        assert "stored event" in tab.status_label.text().lower()
+        assert "stored" in tab.counters_label.text()
+    finally:
+        window.shutdown()
+        runner.run_until_complete(service.shutdown, timeout=8.0)
+        runner.stop()
+        stop_demo_server(server)
 
 
 def test_events_tab_streams_events_and_stops(qapp, tmp_path) -> None:
@@ -119,8 +156,8 @@ def test_events_tab_streams_events_and_stops(qapp, tmp_path) -> None:
         stop_demo_server(server)
 
 
-def test_events_tab_acknowledges_only_after_confirmation(qapp, tmp_path, monkeypatch) -> None:
-    """The one action of the Events tab is an explicitly confirmed Acknowledge call."""
+def test_events_tab_condition_actions_need_a_confirmation(qapp, tmp_path, monkeypatch) -> None:
+    """Each condition method is one explicitly confirmed, single call from the selected event."""
     port = free_port()
     server = start_demo_server(port)
     runner = AsyncRunner()
@@ -151,11 +188,12 @@ def test_events_tab_acknowledges_only_after_confirmation(qapp, tmp_path, monkeyp
         tab._on_event(notification)
         tab.events_table.selectRow(0)
         qapp.processEvents()
-        assert tab.acknowledge_btn.isEnabled() is True
+        assert all(button.isEnabled() for button in tab.condition_buttons.values())
+        assert tab.condition_buttons["acknowledge"].isEnabled() is True
 
         sent: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
-        async def fake_acknowledge(*args: Any, **kwargs: Any) -> CallOutcome:
+        async def fake_condition_action(*args: Any, **kwargs: Any) -> CallOutcome:
             sent.append((args, kwargs))
             return CallOutcome(
                 object_node_id=args[0],
@@ -165,11 +203,11 @@ def test_events_tab_acknowledges_only_after_confirmation(qapp, tmp_path, monkeyp
                 sent=True,
             )
 
-        monkeypatch.setattr(service, "acknowledge_condition", fake_acknowledge)
+        monkeypatch.setattr(service, "condition_action", fake_condition_action)
 
         # Cancelling the comment dialog sends nothing and asks no confirmation.
         monkeypatch.setattr(QInputDialog, "getText", lambda *args, **kwargs: ("", False))
-        tab._on_acknowledge()
+        tab._on_condition_action("acknowledge")
         qapp.processEvents()
         assert sent == []
         assert "cancelled" in tab.status_label.text().lower()
@@ -177,14 +215,14 @@ def test_events_tab_acknowledges_only_after_confirmation(qapp, tmp_path, monkeyp
         # Declining the confirmation also sends nothing.
         monkeypatch.setattr(QInputDialog, "getText", lambda *args, **kwargs: ("checked", True))
         monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.No)
-        tab._on_acknowledge()
+        tab._on_condition_action("acknowledge")
         qapp.processEvents()
         assert sent == []
         assert "cancelled" in tab.status_label.text().lower()
 
         # Confirming submits exactly one Acknowledge call for the selected event.
         monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.Yes)
-        tab._on_acknowledge()
+        tab._on_condition_action("acknowledge")
         deadline = time.monotonic() + 20
         while not sent and time.monotonic() < deadline:
             qapp.processEvents()
@@ -194,21 +232,47 @@ def test_events_tab_acknowledges_only_after_confirmation(qapp, tmp_path, monkeyp
         assert args[0] == "ns=2;s=Condition"
         assert args[1] == "0102ff"
         assert args[2] == "checked"
-        assert kwargs["reference"] == "events-tab ns=2;s=Condition"
+        assert kwargs["action"] == "acknowledge"
+        assert kwargs["reference"] == "events-tab acknowledge ns=2;s=Condition"
 
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             qapp.processEvents()
-            if "acknowledged" in tab.status_label.text().lower():
+            if "sent once" in tab.status_label.text().lower():
                 break
             time.sleep(0.03)
-        assert "acknowledged" in tab.status_label.text().lower(), tab.status_label.text()
-        assert tab.acknowledge_btn.isEnabled() is True
+        assert "sent once" in tab.status_label.text().lower(), tab.status_label.text()
+        assert tab.condition_buttons["acknowledge"].isEnabled() is True
         # The guarded action is recorded for the shared log, not only in the status line.
         assert len(reports) == 1, reports
         assert "ns=2;s=Condition" in reports[0]
         assert "0102ff" in reports[0]
         assert "not proof" in reports[0]
+
+        # A different action goes through the same single path with its own method.
+        sent.clear()
+        tab._on_condition_action("confirm")
+        deadline = time.monotonic() + 20
+        while not sent and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.03)
+        assert len(sent) == 1
+        assert sent[0][1]["action"] == "confirm"
+        assert sent[0][1]["reference"] == "events-tab confirm ns=2;s=Condition"
+        # Wait for that call to be reported before the next action overwrites the line.
+        deadline = time.monotonic() + 20
+        while "confirm on condition" not in tab.status_label.text().lower() and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.03)
+        assert "confirm on condition" in tab.status_label.text().lower(), tab.status_label.text()
+
+        # AddComment without text is refused locally: an empty comment is pointless.
+        sent.clear()
+        monkeypatch.setattr(QInputDialog, "getText", lambda *args, **kwargs: ("", True))
+        tab._on_condition_action("comment")
+        qapp.processEvents()
+        assert sent == []
+        assert "cannot be empty" in tab.status_label.text().lower()
     finally:
         window.shutdown()
         runner.run_until_complete(service.shutdown, timeout=8.0)
@@ -324,3 +388,52 @@ def test_events_tab_refreshes_conditions_without_a_dialog(qapp, tmp_path, monkey
         runner.run_until_complete(service.shutdown, timeout=8.0)
         runner.stop()
         stop_demo_server(server)
+
+
+def test_events_tab_exports_the_rows_it_shows(qapp, tmp_path, monkeypatch) -> None:
+    """The event export is a versioned document of the bounded table, not a second read."""
+    import json
+
+    from PySide6.QtWidgets import QFileDialog
+
+    runner = AsyncRunner()
+    runner.start()
+    service = OpcUaService(trust_store=TrustStore(tmp_path / "trust.json"))
+    window = MainWindow(runner, service, AppSettings())
+    try:
+        tab = window.events_tab
+        window.show_tab(tab)
+        assert tab.export_log_btn.isEnabled() is False
+
+        tab._on_event(
+            EventNotification(
+                sequence=1,
+                event_type="BaseEventType",
+                source_node="i=2253",
+                severity=300,
+                message="pump stopped",
+                received_at=datetime(2026, 11, 22, 10, 0, tzinfo=UTC),
+            )
+        )
+        qapp.processEvents()
+        assert tab.export_log_btn.isEnabled() is True
+
+        target = tmp_path / "events.json"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), "JSON (*.json)"))
+        tab.export_log_btn.click()
+        deadline = time.monotonic() + 20
+        while "Exported" not in tab.status_label.text() and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.03)
+
+        assert target.exists(), tab.status_label.text()
+        document = json.loads(target.read_text(encoding="utf-8"))
+        assert document["format"] == "opcua-explorer-event-log"
+        assert document["format_version"] == 1
+        assert document["count"] == 1
+        assert document["events"][0]["message"] == "pump stopped"
+        assert "Exported 1 event(s)" in tab.status_label.text()
+    finally:
+        window.shutdown()
+        runner.run_until_complete(service.shutdown, timeout=8.0)
+        runner.stop()

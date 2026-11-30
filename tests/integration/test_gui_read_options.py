@@ -66,3 +66,41 @@ def test_value_panel_reads_with_index_range_max_age_and_timestamps(qapp, tmp_pat
         runner.run_until_complete(service.shutdown, timeout=8.0)
         runner.stop()
         stop_demo_server(server)
+
+
+def test_value_panel_shows_engineering_units_and_range(qapp, tmp_path) -> None:
+    port = free_port()
+    server = start_demo_server(port, "--no-updates")
+    runner = AsyncRunner()
+    runner.start()
+    service = OpcUaService(trust_store=TrustStore(tmp_path / "trust.json"))
+    window = MainWindow(runner, service, AppSettings())
+    try:
+        connect_window(window, port, qapp)
+        tab = window.browser_tab
+        window.show_tab(tab)
+
+        tab.load_node("ns=2;s=Temperature")
+        assert _pump(qapp, lambda: tab._current_node_id == "ns=2;s=Temperature")
+        assert _pump(qapp, lambda: "range" in tab.value_engineering.text()), tab.value_engineering.text()
+        assert tab.value_engineering.text() == "Engineering: °C · range -40 … 120"
+        assert not tab.value_engineering.isHidden()
+
+        # The same facts are in the details table, for a headless twin and for copying.
+        names = {
+            tab.attributes_table.item(row, 0).text() for row in range(tab.attributes_table.rowCount())
+        }
+        assert {"EngineeringUnits", "EURange"} <= names
+
+        # A variable without these properties must not claim a unit or a range.
+        tab.load_node("ns=2;s=Recipe")
+        assert _pump(
+            qapp,
+            lambda: tab._engineering is not None and tab._engineering.node_id == "ns=2;s=Recipe",
+        )
+        assert tab.value_engineering.isHidden()
+    finally:
+        window.shutdown()
+        runner.run_until_complete(service.shutdown, timeout=8.0)
+        runner.stop()
+        stop_demo_server(server)

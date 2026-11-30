@@ -213,8 +213,71 @@ def test_node_management_group_reports_the_server_refusal(qapp, tmp_path, monkey
         stop_demo_server(server)
 
 
+def test_device_file_group_reads_and_writes_one_file(qapp, tmp_path, monkeypatch) -> None:
+    """A read needs no dialog; a write is confirmed, sent once and read back."""
+    from PySide6.QtWidgets import QFileDialog
+
+    from opcua_explorer.demo.demo_server import DEMO_FILE_CONTENT
+
+    port = free_port()
+    server = start_demo_server(port, "--no-updates")
+    runner = AsyncRunner()
+    runner.start()
+    service = OpcUaService(trust_store=TrustStore(tmp_path / "trust.json"))
+    window = MainWindow(runner, service, AppSettings())
+    asked: list[str] = []
+
+    def fake_confirm(parent, title, text):  # noqa: ANN001 - test double
+        asked.append(title)
+        return True
+
+    monkeypatch.setattr(write_tab_module, "ask_confirmation", fake_confirm)
+    try:
+        connect_window(window, port, qapp)
+        tab = window.write_tab
+        window.show_tab(tab)
+        tab.file_node_edit.setText("ns=2;s=DeviceConfig")
+
+        downloaded = tmp_path / "device-config.bin"
+        monkeypatch.setattr(
+            QFileDialog, "getSaveFileName", lambda *a, **k: (str(downloaded), "All files (*)")
+        )
+        _run(qapp, tab, tab.file_read_btn, lambda: "Saved" in tab.status_label.text())
+        assert downloaded.read_bytes() == DEMO_FILE_CONTENT
+        assert "Downloaded" in tab.file_status_label.text()
+        # A read stores nothing on the device, so no confirmation was asked.
+        assert asked == []
+
+        local = tmp_path / "new-config.bin"
+        local.write_bytes(b"speed=750\n" * 300)
+        monkeypatch.setattr(
+            QFileDialog, "getOpenFileName", lambda *a, **k: (str(local), "All files (*)")
+        )
+        _run(
+            qapp,
+            tab,
+            tab.file_write_btn,
+            lambda: "File write completed" in tab.status_label.text(),
+        )
+        assert asked == ["Confirm file write"]
+        assert "read back and equal" in tab.file_status_label.text()
+        assert "sha256" in tab.result_view.text()
+
+        after = tmp_path / "after.bin"
+        monkeypatch.setattr(
+            QFileDialog, "getSaveFileName", lambda *a, **k: (str(after), "All files (*)")
+        )
+        _run(qapp, tab, tab.file_read_btn, lambda: after.exists())
+        assert after.read_bytes() == local.read_bytes()
+    finally:
+        window.shutdown()
+        runner.run_until_complete(service.shutdown, timeout=8.0)
+        runner.stop()
+        stop_demo_server(server)
+
+
 def test_write_tab_scrolls_instead_of_squeezing(qapp, tmp_path) -> None:
-    """A short window must scroll the page, not compress the five group boxes."""
+    """A short window must scroll the page, not compress the six group boxes."""
     tab = write_tab_module.WriteCallTab(
         AsyncRunner(), OpcUaService(trust_store=TrustStore(tmp_path / "trust.json"))
     )

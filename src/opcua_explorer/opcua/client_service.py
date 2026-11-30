@@ -27,6 +27,7 @@ from typing import Any
 from asyncua import Client
 
 from ..config import ConnectionSettings, TrustStore, normalize_fingerprint
+from ..defaults import DEFAULT_FILE_CHUNK_BYTES, DEFAULT_FILE_TRANSFER_BYTES
 from ..errors import (
     CertificateApprovalRequiredError,
     CertificateRejectedError,
@@ -42,13 +43,19 @@ from ..models import (
     BrowseOptions,
     ChildEntry,
     ConditionRefreshResult,
+    ConditionStateSnapshot,
     ConnectionInfo,
     DiscoveryResult,
     EventConfig,
+    EventHistoryConfig,
+    EventHistoryResult,
     EventSourceInfo,
     EventStart,
+    FileTransfer,
     HistoryConfig,
     HistoryResult,
+    HistoryUpdateConfig,
+    HistoryUpdateOutcome,
     MonitorConfig,
     MonitoredItemInfo,
     MonitorStart,
@@ -70,9 +77,17 @@ from ..models import (
     ValueReadResult,
     ValueSnapshot,
     WriteAuthority,
+    condition_action_label,
 )
+from .condition_state import read_condition_states as read_condition_states_impl
 from .event_service import event_id_bytes
+from .event_service import read_event_history as read_event_history_impl
 from .event_session import EventSession
+from .file_transfer import download_file as read_device_file_impl
+from .file_transfer import upload_file as write_device_file_impl
+from .history_service import PrepareHistoryError
+from .history_service import history_update as history_update_impl
+from .history_service import prepare_history_update as history_update_prepare_impl
 from .history_service import read_history as read_history_impl
 from .monitor_session import MonitorSession
 from .node_ids import normalise_node_id as _normalise_node_id
@@ -96,8 +111,8 @@ from .session_setup import normalise_url as _normalise_url
 from .test_runner import run_functional_tests
 from .traversal import download_address_space
 from .write_service import AttributeWriteOutcome, CallOutcome, Inspection, PrepareError, WriteResult
-from .write_service import acknowledge_condition as acknowledge_condition_impl
 from .write_service import call_method as invoke_method_impl
+from .write_service import condition_action as condition_action_impl
 from .write_service import inspect_call as call_preview_impl
 from .write_service import inspect_write as write_preview_impl
 from .write_service import prepare_attribute_write as attribute_write_prepare_impl
@@ -322,9 +337,70 @@ class OpcUaService:
 
     # -- raw history -------------------------------------------------------
     async def read_history(self, node_id: Any, config: HistoryConfig) -> HistoryResult:
-        """Read raw history of one variable; no HistoryUpdate and no retry."""
+        """Read raw or one aggregate of one variable; no update and no retry."""
         session = self._require_session()
         return await read_history_impl(session, node_id, config)
+
+    async def history_update_preview(self, config: HistoryUpdateConfig) -> Inspection:
+        """Resolve the node's type and parse the values without sending anything."""
+        client = self._require_client()
+        try:
+            prepared = await history_update_prepare_impl(client, config)
+        except PrepareHistoryError as exc:
+            return Inspection(ok=False, detail=str(exc))
+        if prepared.config.action == "delete":
+            detail = (
+                f"would delete the stored values of {prepared.node_id} between "
+                f"{prepared.config.start} and {prepared.config.end}"
+            )
+            return Inspection(ok=True, detail=detail)
+        label = prepared.value_type.label() if prepared.value_type is not None else "value"
+        detail = (
+            f"would {prepared.config.action} {prepared.sent_value_count} value(s) in "
+            f"{prepared.node_id} ({label}) and read the range back"
+        )
+        return Inspection(
+            ok=True,
+            detail=detail,
+            preview=prepared.config.describe_entries(),
+            data_type_label=label,
+            value_rank=int(getattr(prepared.value_type, "value_rank", -1)),
+        )
+
+    async def write_history(
+        self, config: HistoryUpdateConfig, *, reference: str = ""
+    ) -> HistoryUpdateOutcome:
+        """Send one confirmed ``HistoryUpdate`` and read the affected range back.
+
+        One node, one request, never retried. The operator dialog is the
+        authority; a cancelled or refused preparation sends nothing.
+        """
+        client = self._require_client()
+        self._require_session()
+        authorization = WriteAuthority(
+            AUTHORITY_OPERATOR_DIALOG,
+            reference or f"history {config.action} {config.node_id}".strip(),
+        )
+        return await history_update_impl(client, config, authorization=authorization)
+
+    # -- stored events and condition state ---------------------------------
+    async def read_event_history(
+        self, node_id: Any, config: EventHistoryConfig
+    ) -> EventHistoryResult:
+        """Read the stored events of one source node; read-only, one bounded request per page."""
+        session = self._require_session()
+        return await read_event_history_impl(session, node_id, config)
+
+    async def read_condition_states(self, condition_node_ids: list[Any]) -> ConditionStateSnapshot:
+        """Read the state variables of the given condition objects, once.
+
+        Nothing is inferred from an event and nothing is cached: every call reads
+        the server's own ``AckedState``/``ConfirmedState``/``EnabledState``/``Retain``
+        values again, and a missing state is reported as missing.
+        """
+        session = self._require_session()
+        ids = [_normalise_node_id(node_id) for node_id in condition_node_ids]
+        return await read_condition_states_impl(session, ids)
 
     # -- browsing and reading ----------------------------------------------
     async def browse_children(
@@ -461,31 +537,41 @@ class OpcUaService:
         self._require_session()
         return await self._events.refresh_conditions(reference=reference)
 
-    async def acknowledge_condition(
+    async def condition_action(
         self,
         condition_node_id: str,
         event_id_hex: str,
         comment: str,
         *,
+        action: str = "acknowledge",
         reference: str = "",
     ) -> CallOutcome:
-        """Acknowledge one condition event: one ``Acknowledge`` call, exactly once.
+        """Call one A&C method on one condition event: exactly once, never retried.
 
-        The operator dialog is the authority; there is no retry, no automatic
-        comment and no other condition method (``Confirm``/``Enable``) is called.
+        ``action`` selects the standard method (``acknowledge``, ``confirm``,
+        ``enable``, ``disable`` or ``comment``); all of them take the event's
+        EventId and the operator's comment. The operator dialog is the authority;
+        one action per call, no second method, no automatic comment and no retry.
         """
         client = self._require_client()
         self._require_session()
         event_id = event_id_bytes(event_id_hex)
         if event_id is None:
             raise OpcUaExplorerError(
-                "The event has no usable EventId; nothing was acknowledged."
+                "The event has no usable EventId; no condition method was called."
             )
+        label = condition_action_label(action)
         authorization = WriteAuthority(
-            AUTHORITY_OPERATOR_DIALOG, reference or f"acknowledge {condition_node_id}"
+            AUTHORITY_OPERATOR_DIALOG,
+            reference or f"{label.lower()} {condition_node_id}",
         )
-        return await acknowledge_condition_impl(
-            client, condition_node_id, event_id, comment, authorization=authorization
+        return await condition_action_impl(
+            client,
+            condition_node_id,
+            event_id,
+            comment,
+            action=action,
+            authorization=authorization,
         )
 
     # -- interactive write / call ------------------------------------------
@@ -590,6 +676,45 @@ class OpcUaService:
         target = _normalise_node_id(node_id)
         authorization = WriteAuthority(AUTHORITY_OPERATOR_DIALOG, reference or f"delete {target}")
         return await delete_node_impl(client, target, authorization=authorization)
+
+    # -- device files ------------------------------------------------------
+    async def read_device_file(
+        self,
+        object_node_id: Any,
+        *,
+        max_bytes: int = DEFAULT_FILE_TRANSFER_BYTES,
+        chunk_bytes: int = DEFAULT_FILE_CHUNK_BYTES,
+        reference: str = "",
+    ) -> FileTransfer:
+        """Read one ``FileType`` file as a bounded, prepared sequence of method calls."""
+        client = self._require_client()
+        self._require_session()
+        return await read_device_file_impl(
+            client,
+            _normalise_node_id(object_node_id),
+            max_bytes=max_bytes,
+            chunk_bytes=chunk_bytes,
+            reference=reference,
+        )
+
+    async def write_device_file(
+        self,
+        object_node_id: Any,
+        data: bytes,
+        *,
+        reference: str = "",
+        chunk_bytes: int = DEFAULT_FILE_CHUNK_BYTES,
+    ) -> FileTransfer:
+        """Write one file to a ``FileType`` object, then read a bounded prefix back."""
+        client = self._require_client()
+        self._require_session()
+        target = _normalise_node_id(object_node_id)
+        authorization = WriteAuthority(
+            AUTHORITY_OPERATOR_DIALOG, reference or f"write device file {target}"
+        )
+        return await write_device_file_impl(
+            client, target, data, authorization=authorization, chunk_bytes=chunk_bytes
+        )
 
     async def write_attribute_value(
         self,

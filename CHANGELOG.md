@@ -8,6 +8,193 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-11-30
+
+### Added
+
+- **Compare method signatures field-by-field.** The `device` tolerance previously compared only a method's
+  `Executable`/`UserExecutable` flags; its `InputArguments` were read on demand for the Write & call page and
+  NodeSet2 export but never as part of a comparison. The download now reads every Method's `InputArguments`
+  (name, DataType, ValueRank, dimensions, description) into a structured, JSON-safe form
+  (`NodeRecord.method_arguments`, read with the device attributes) and the comparison compares them
+  field-by-field. A method whose arguments cannot be read is recorded as unavailable rather than as an empty
+  signature, so a comparison never mistakes "unreadable" for "takes no arguments".
+- **Compare `DataTypeDefinition` field-by-field, not as text.** The `device` tolerance previously compared a
+  node's `DataTypeDefinition` as a bounded JSON string, so two definitions that differed only in field order or
+  whitespace looked different while a real field change could be hidden by the 600-character truncation. The
+  download now keeps a structured, JSON-safe form of each `EnumDefinition`/`StructureDefinition`
+  (`NodeRecord.data_type_definition`, read with the device attributes) and the comparison compares it
+  field-by-field — enum `(value, name)` pairs, structure field name/DataType/ValueRank/dimensions. A side
+  without the structured form (a NodeSet2 model file, an unreadable definition) still falls back to the bounded
+  text, so a comparison is never silent. The JSON snapshot document is now `format_version` 3 (versions 1 and 2
+  still load).
+- **Compare every variable value, not only the nodes you name.** The comparison previously compared values only
+  for nodes listed with `--compare-value` (or the Compare tab's *Compare values of* field). A new
+  `--compare-all-values` flag (and a *Compare the value of every variable* checkbox on the Compare tab) compares
+  the value of every matched `Variable`/`VariableType` — status, variant type and payload — with the same
+  `--float-tolerance`. It implies `--values` on the download, and a value that is missing on one side is reported
+  as a difference, never as equality. When a side was downloaded without values the result warns and compares
+  only the values that are present, so a partial comparison is never silent.
+- **Device files: read and write a `FileType` object.** A device that exposes a configuration or log file as an
+  OPC UA Part 20 `FileType` object can now be read and written from the **Write & call** page and from a new
+  headless `opcua-file` command. The methods are found on the object by BrowseName (an instance has its own
+  method NodeIds, so no standard id is assumed), the transfer is `Open`/`Read`/`Close` or
+  `Open(Write|EraseExisting)`/`Write`/`Close`, bounded to 1 MiB by default (4 MiB at most) in 8 KiB chunks, and
+  sent once per chunk with no retry, no resume and no undo. A read stores nothing on the device and needs no
+  dialog; a write is confirmed with its own text (`operator_text.file_upload_confirmation`) and reads a bounded
+  prefix back afterwards as evidence, never as proof. `opcua/file_transfer.py` is the only module that resolves
+  or builds `FileType` operations, and it sends every call through `write_service.prepare_call` /
+  `send_prepared_call`. The demo server now exposes a `DeviceConfig` `FileType` object so both directions are
+  covered by tests.
+- **Method arguments are sent with the Variant type the server declared.** `prepare_call` used to hand asyncua
+  the parsed Python values, so a `Byte`/`UInt32`/`Int32` parameter was encoded as `Int64` — asyncua's own server
+  accepts that, a conforming device answers `BadTypeMismatch`. `PreparedCall.variants` now carries each argument
+  as `ua.Variant(value, declared_variant_type)` and `send_prepared_call` sends those; the guarded checks, the
+  Write & call page and the sequence runner all benefit.
+- **The Server page can export its snapshot.** The one read-only `ServerStatus`/`ServerDiagnostics` snapshot the
+  page shows was copy-only. **Export snapshot…** now writes it as the *same* versioned JSON document
+  `opcua-status --json` prints — `exporters/status_log.py` owns it and `cli_status.py` now writes through it.
+  JSON only, because a snapshot is a nested document (counters, capability limits, the not-provided and
+  unavailable maps) rather than a row table, so it has exactly one representation. Nothing is re-read from the
+  server, and a disconnect drops the snapshot and disables the button.
+- **The History page can export the values it read.** The values of one `HistoryRead` could only be read off the
+  table or copied by hand, although `opcua-history` writes them as JSON/CSV. **Export values…** now writes the
+  values the table holds as the *same* versioned JSON document and the *same* CSV columns the command prints —
+  `exporters/history_log.py` owns both and `cli_history.py` now writes through it, so the tab and the command can
+  never describe the same read differently. The export is the result of that one read (the table's bound is the
+  export's bound); nothing is re-read from the server, and clearing the table disables the button.
+- **Copying rows out of the read-only tables.** `QTableWidget` copies nothing on Ctrl+C, so a selection of
+  references could previously not be taken out of the app at all. The **Attributes** and **References** tables of the
+  Address space page, the **Advertised endpoints** table of the Connection page and both tables of the **Server** page
+  (status/diagnostics and the live-monitor view) now copy **every selected row and column** — headers included — as
+  tab-separated text (Ctrl+C / Cmd+C, or *Copy selection* / *Copy all rows* in the context menu), so a reference list,
+  an endpoint list or a diagnostics dump pastes straight into a spreadsheet or a ticket. The Address-space and Server
+  tables now select whole rows and support Ctrl+A; the endpoint table stays single-selection because a row is what
+  chooses the policy/mode, so it copies the current row and offers *Copy all rows*.
+  The shape lives in `formatting.format_table_text()` (Qt-free, line breaks and tabs inside a cell are
+  flattened so a value can never shift a column) and the view wiring in `gui/table_clipboard.py`, which is reusable
+  for other read-only tables. A copy without a selection leaves the clipboard untouched.
+- **NodeSet2 import: a model file as a comparison side.** The Compare tab and `opcua-compare` now accept a
+  NodeSet2 model file (`.xml`, the format device vendors publish) wherever they accepted a saved JSON export, so
+  "does the device implement the model it claims" is one command:
+  `opcua-compare --reference-file device.NodeSet2.xml --candidate opc.tcp://device:4840`. The new
+  `exporters/nodeset2_loader.py` (Qt- and asyncua-free, `xml.etree` only) reads every node element with the
+  attributes the comparison uses, resolves `Aliases`, normalises inverse references to forward edges, applies the
+  UANodeSet schema defaults (`ValueRank` -1, `AccessLevel`/`UserAccessLevel` = `CurrentRead` when absent) and
+  decodes built-in scalar values and their 1-D arrays into the same JSON-safe shapes a live read produces.
+  Both front ends share one dispatcher, `exporters.load_snapshot_file()` (`.json`/`.xml`, anything else refused).
+  A file side stays a model and says so: no device attributes (the `device` tolerance reports "not compared"), no
+  timestamps, no endpoint, structures/`ExtensionObject`s/`StatusCodes` counted in the file's `limitations` instead
+  of being compared as text, no schema validation, and a `DOCTYPE`/entity declaration refused before parsing.
+- **Certificate chains, revocation evidence and named ECC policies.** The trust store (document **version 2**,
+  version-1 files still load) now also keeps the approved certificate itself plus **CA anchors** and **CRLs** an
+  operator imported — none of which authorises a connection, because only the approved fingerprint does. The new
+  offline `opcua/certificate_chain.py::inspect_certificate_chain()` builds the chain from the store's
+  certificates (verifying every link with `verify_directly_issued_by`), reports `directly-trusted` / `chained` /
+  `self-signed` / `incomplete` / `invalid`, and checks each certificate against the newest CRL whose issuer
+  matches (signature checked with the issuer key, `nextUpdate` enforced, serial looked up), reporting `revoked`,
+  `not-revoked` or an explicit unknown (`no-crl`, `crl-expired`, `crl-signature-invalid`, `issuer-unavailable`).
+  The certificate review dialog shows the report next to the fingerprint and warns loudly when revoked; the
+  **Trusted certificates…** window lists approvals and anchors, imports a CA certificate and loads or removes
+  CRLs; the connection CLIs accept ad-hoc `--ca FILE` and `--crl FILE` (never persisted) and print the same
+  sentence when they refuse or approve a certificate. No OCSP and no CRL fetching: both need network calls, so
+  the report stays local and says what it could not check. OPC UA Part 6 ECC is **not implementable with
+  asyncua 2.1.0** (verified: no `SecurityPolicyEcc*` class, also in the newest release), so an ECC endpoint and
+  `--policy ECC_…` are now reported by policy name with that reason instead of as an unknown policy.
+- **Engineering units and value range next to the value.** Selecting a Variable now also reads its own
+  `EngineeringUnits` (an `EUInformation`) and `EURange` (a `Range`) **properties** — one Browse of its
+  `HasProperty` references and one batched Read, through the new `opcua/engineering.py::
+  read_engineering_context()` into `models.EngineeringContext` — and shows them as one *Engineering:* line under
+  the value (`Engineering: °C · range -40 … 120` in the demo) plus `EngineeringUnits`/`EURange` rows in the
+  attributes table, so `opcua-read --attribute EngineeringUnits|EURange` needs no second code path. Nothing is
+  inferred: a node that exposes neither shows nothing, a property that exists but is unreadable keeps its
+  StatusCode, a value of the wrong structure is reported as `DecodeError`, there is no unit conversion or
+  scaling, and the properties are not read during a download or written into an export. The demo's
+  `Temperature` now carries both properties (namespace 0, as Part 8 defines them) and the sample exports were
+  regenerated.
+- **CI gate and a typing gate.** `.github/workflows/ci.yml` now runs on every push to `main`/`devel` and every
+  pull request: `ruff` plus `uv run mypy` in one job, the unit suite on Python 3.11, 3.12 and 3.13, the **full**
+  suite on Linux (headless GUI and the in-process demo servers) and the unit suite on Windows. The Qt runtime
+  libraries for the headless GUI runner moved into the reusable
+  `.github/actions/install-qt-runtime` action, which `package.yml`/`release.yml` use as well.
+  `mypy` is a dev dependency and `[tool.mypy]` pins the covered set to the modules that import neither asyncua
+  nor Qt (`models/`, `exporters/`, `compare`, `reporting`, `trend`, `defaults`, `formatting`, `config`,
+  `project`, `operator_text`, `sequence_document`, `certificate_creation`, `errors`, `logging_setup`), so the
+  gate needs no stubs and stays meaningful. Four latent type findings were fixed to get there (a reused loop
+  variable in `TestRun.summary_text`, a reused name in the comparison HTML, a too-narrow
+  `AddressSpace.namespace_uri`, and un-narrowed JSON mappings in the snapshot loader); no runtime behaviour
+  changed. Run it locally with `uv run mypy`.
+- **Alarm summary and stored events.** The Events tab now reads a source's stored events with one bounded
+  `ReadEventDetails` (`Event history ▸ Read stored events`, rows marked *stored*) and fills an **Alarm summary**
+  table by reading each seen condition object's own `AckedState`, `ConfirmedState`, `EnabledState` and `Retain`
+  on demand through the new read-only `opcua/condition_state.py`. Nothing is inferred from an event, no
+  transition history is kept, no state is cached between reads, and a state the condition does not expose is
+  shown as *not exposed* rather than as `False`. The stored-event reader reuses the live filter and field
+  mapping, so a field has one name everywhere. Headless twins: `opcua-events --history` (no subscription) and
+  the new `opcua-conditions` command (`--condition NODEID`, or discovery from condition events for
+  `--seconds`), both Qt-free and read-only.
+- **One confirmed `HistoryUpdate` on the History tab and in `opcua-history`.** Insert or replace stored values
+  (`ISO=VALUE` entries, parsed with the server's DataType/ValueRank) or delete a From/To range on one node,
+  after a type preview and the confirmation text from `operator_text.history_update_confirmation`. The single
+  implementation lives in `opcua/history_service.py`, sends once under a keyword-only `WriteAuthority`, never
+  retries, reports a service fault or per-operation StatusCode instead of raising, and reads the affected range
+  back: `verified` only means the requested timestamps are present (or the deleted range is empty), never that
+  the historian is guaranteed to keep them. `opcua-history --update insert|replace|delete … --confirm` is the
+  headless twin (exit `3` for failed/unknown).
+- **The client certificate is checked before connecting.** Only the *server* certificate was parsed so far, so
+  an expired client certificate, a missing application URI in `subjectAltName` or a private key that does not
+  belong to the certificate only appeared as the server's `BadSecurityChecksFailed`. `security.check_client_
+  certificate()` (local parsing, no session) now reports those as problems and a certificate expiring within
+  30 days as a warning; the Connection tab runs it on **Connect** through `AsyncRunner.submit_call()` and asks
+  *Connect anyway?* with the text from `operator_text.client_certificate_warning`, keeping the findings next to
+  the certificate fields. It never blocks silently and never changes what is sent — the server's StatusCode
+  stays the verdict — and the CLIs print the same findings on stderr for `--client-certificate`/`--client-key`.
+- **Export the Live monitor and Events tables.** *Export log…* on both pages writes the rows the table holds as
+  a versioned JSON document (`format`/`format_version`, endpoint, rows) or as CSV, through the new pure
+  `exporters/observation_log.py` (`write_observation_log()`); the same rows are written by
+  `opcua-monitor --output FILE` and `opcua-events --output FILE`. It is the bounded table (`Keep rows`), not a
+  recording: nothing is buffered beyond the table and nothing is re-read from the server for the export.
+- **Create the client certificate locally, from the Connection page or headlessly.** Secured setup needed a
+  certificate file that a first-time user usually does not have. **Client certificate && private key → Create
+  certificate…** now writes either a **self-signed** client certificate or a **certificate signing request** for a
+  CA, together with its private key: the new pure `certificate_creation.py` (`cryptography` only — now a runtime
+  dependency) puts this application's URI into `subjectAltName` (asyncua rejects a certificate without it), sets
+  `clientAuth` EKU and `BasicConstraints(ca=False)`, and reports the SHA-256 **of the file it wrote**. The dialog
+  and `operator_text.client_certificate_confirmation` state what is *not* done: nothing is installed on a server,
+  nothing is trusted, no CA is run, no session is opened; the key is unencrypted PKCS#8 PEM with mode `600`, and
+  existing files are never replaced silently. The tab runs the generator through `AsyncRunner.submit_call()` and
+  fills the certificate/key fields. The same operation is `opcua-certificate --application-uri … --common-name …
+  --output-dir … [--mode csr] [--validity-days N] [--key-size 2048|3072|4096] [--overwrite] [--json]` (Qt-free,
+  exit `0` written / `2` unusable request / `3` files exist).
+
+- **The five condition methods of a selected event, not only Acknowledge.** One condition event can now be sent
+  to its own `Acknowledge`, `Confirm`, `Enable`, `Disable` and `AddComment` methods from the Events tab
+  (**Acknowledge…**, **Confirm…**, **Enable…**, **Disable…**, **Add comment…**). All five take the same
+  arguments — the event's `EventId` (ByteString) and the operator's comment (LocalizedText) — and are one
+  confirmed call each through the single write path (`write_service.condition_action()`, which replaces
+  `acknowledge_condition()`), resolved below the condition node by their standard browse name, never retried.
+  `models.CONDITION_ACTION_METHODS` / `CONDITION_ACTION_LABELS` own the vocabulary, and
+  `operator_text.condition_action_confirmation` / `condition_action_result_text` state what each method does and
+  does not do (a confirmation is not an acknowledgement, a disabled condition still exists, a comment changes no
+  state). The client keeps **no condition state** — it tracks no `AckedState`/`ConfirmedState`/`EnabledState` and
+  never decides which method is legal next; the server's refusal is reported, and a method the condition does not
+  expose is reported as missing before anything is sent. `opcua-events` gained
+  `--condition-action acknowledge|confirm|enable|disable|comment --eventid HEX --condition NODEID --confirm`
+  (`--acknowledge EVENTID` stays as the shortcut); an incomplete, unconfirmed or unknown action still exits `2`
+  before connecting.
+
+- **Live trend on the Live monitor.** Selecting a monitored item now draws its numbers in a chart under the item
+  table (`gui/trend_chart.py`, the same widget the History tab uses; the new pure `trend.append_live_point()`
+  fills the series as notifications arrive). It is a view of what that tab already received — no second read, no
+  sorting, no interpolation — plotted on the client's **receive-time** axis, because a live notification may
+  arrive without a source timestamp and mixing the two clocks would draw a shape the server never produced.
+  Values that are not a single number (arrays, structures, text that does not parse) are counted in the caption
+  instead of plotted, a non-Good StatusCode keeps its value and is marked, the buffer follows *Keep rows* but is
+  capped by `defaults.MAX_LIVE_TREND_POINTS` (5 000) and the caption names how many older points are not drawn.
+  Redraws are coalesced by a 250 ms timer so the paint cost cannot follow the notification rate; **Pause** freezes
+  the log only (the chart keeps following the arriving values) and **Clear notifications** drops the chart with
+  the log, because it is the same set of values.
+
 ## [0.1.2] - 2026-11-22
 
 ### Added
@@ -85,6 +272,26 @@ ile the filter is active
 
 ### Fixed
 
+- **Discover endpoints no longer asks for a client certificate.** The tab validated the collected settings with
+  `require_server_certificate=False`, which still demanded a client certificate and key, so after clicking a
+  *secure* row of the endpoint table (a read-only action that only copies the policy/mode) the next **Discover
+  endpoints** press failed with *A secure connection requires a client certificate* — although `GetEndpoints` runs
+  on a temporary `SecurityPolicy#None` channel and needs neither certificate, key nor identity.
+  `ConnectionSettings.validate()` now takes `require_client_credentials` (default `True`), `_start_discovery()`
+  uses `require_server_certificate=False, require_client_credentials=False`, and **Connect** keeps the strict
+  check. Test: `test_gui_workflows.py::test_discovery_needs_no_client_certificate_but_connect_does`.
+- **The advertised-endpoint list no longer outlives the request that produced it.** Discovering
+  `opc.tcp://a:4840` and then discovering `opc.tcp://b:4840`, which did not answer, used to leave A's rows in the
+  *Advertised endpoints* table under the *Error* chip — a policy, mode, security level and certificate
+  fingerprint of a server that was never asked for B. A **Discover endpoints** press now withdraws the previous
+  rows while the new endpoint is asked (the hint says which URL is being read), a success fills the table, and a
+  failure leaves it empty with a hint naming the URL it tried. Clicking a row can therefore never set the
+  policy/mode from another server's list. A live session keeps its diagnostics (only the discovery view is
+  cleared) and cancelled discovery has its own hint. Test:
+  `test_gui_workflows.py::test_discover_replaces_the_endpoint_list_with_its_own_answer`.
+- **Cancel on the Connection page restores the idle state.** The runner drops the callbacks of a cancelled task,
+  and the tab never observed the cancellation signal, so a cancelled discovery or connect left the status chip on
+  "Discovering endpoints…" with the buttons disabled until another operation was started.
 - **Attribute reads that were thrown away are kept.** `Executable`/`UserExecutable` were read for every
   method and then dropped because `NodeRecord` had no field for them; any device attribute read for the
   details panel had the same fate. `apply_attributes_to_record` now stores every attribute without a
@@ -149,8 +356,6 @@ ile the filter is active
   integration), a fixed 2 s refresh window, `nodeset2.py` as the largest module (it is `write_service.py`) and a
   longest-test list naming a file that no longer exists; `docs/architecture.md` said node management was out of
   scope although `opcua/node_management.py` implements it.
-
-### Added
 
 - **History trend chart.** The History tab now draws the numeric values of one history read above the table
   (`gui/trend_chart.py` paints it, the new pure `trend.py` extracts it): a time axis when every value has a

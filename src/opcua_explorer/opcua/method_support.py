@@ -96,3 +96,43 @@ async def read_executable(client: Any, method_node_id: str) -> tuple[bool | None
     if not result.StatusCode.is_good():
         return None, status
     return bool(result.Value.Value), status
+
+
+def argument_structure(argument: Any) -> dict[str, Any]:
+    """Normalise one ``InputArguments`` entry into a stable, JSON-safe dict.
+
+    The comparison compares method signatures field-by-field, so the raw
+    ``ua.Argument``-like object is reduced to name, DataType, ValueRank,
+    dimensions and description. DataType is kept as its NodeId string (the
+    comparison resolves it to a namespace URI like every other type reference).
+    """
+    data_type = getattr(argument, "DataType", None)
+    description = getattr(argument, "Description", None)
+    description_text = (
+        (description.Text or "") if isinstance(description, ua.LocalizedText) else str(description or "")
+    )
+    if isinstance(data_type, ua.NodeId):
+        data_type_text = data_type.to_string()
+    elif isinstance(data_type, str):
+        data_type_text = data_type
+    else:
+        data_type_text = None
+    return {
+        "name": str(getattr(argument, "Name", "") or ""),
+        "data_type": data_type_text,
+        "value_rank": int(getattr(argument, "ValueRank", -1) if getattr(argument, "ValueRank", None) is not None else -1),
+        "array_dimensions": [int(item) for item in (getattr(argument, "ArrayDimensions", None) or [])],
+        "description": description_text,
+    }
+
+
+async def read_method_arguments(client: Any, method_node_id: str) -> list[dict[str, Any]]:
+    """``InputArguments`` of one method as stable, JSON-safe rows; nothing is called.
+
+    A method without an ``InputArguments`` property takes no arguments and yields
+    an empty list. A method whose arguments cannot be read raises
+    :class:`MetadataUnavailable` (the caller records it as unavailable rather than
+    pretending the signature is empty).
+    """
+    arguments = await read_input_arguments(client, method_node_id)
+    return [argument_structure(argument) for argument in arguments]

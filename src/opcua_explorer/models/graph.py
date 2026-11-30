@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..defaults import (
     DEFAULT_BATCH_SIZE,
@@ -14,6 +14,9 @@ from ..defaults import (
     MAX_TRAVERSAL_CONCURRENCY,
 )
 from .common import ConnectionInfo, NamespaceEntry, iso_utc, utc_now
+
+if TYPE_CHECKING:  # values.py imports this module, so the runtime import would cycle
+    from .values import EngineeringContext
 
 
 @dataclass(slots=True)
@@ -146,6 +149,18 @@ class NodeRecord:
     type_definition: str | None = None
     type_definition_name: str | None = None
     value: ValueSnapshot | None = None
+    #: Structured, JSON-safe form of the node's ``DataTypeDefinition`` (an
+    #: ``EnumDefinition`` or ``StructureDefinition``), read only when the download
+    #: enables device attributes. ``None`` for a node without one (or without a
+    #: readable one). The comparison uses this to compare type definitions
+    #: field-by-field instead of as opaque text.
+    data_type_definition: dict[str, Any] | None = None
+    #: Structured, JSON-safe form of a Method's ``InputArguments`` (name, DataType,
+    #: ValueRank, dimensions, description), read only when the download enables
+    #: device attributes. ``None`` for a non-Method node or a method whose
+    #: arguments could not be read. The comparison uses this to compare method
+    #: signatures field-by-field.
+    method_arguments: list[dict[str, Any]] | None = None
     #: attribute name -> OPC UA StatusCode name for attributes the server refused
     unavailable: dict[str, str] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
@@ -176,6 +191,8 @@ class NodeRecord:
             "type_definition": self.type_definition,
             "type_definition_name": self.type_definition_name,
             "value": None if self.value is None else self.value.to_dict(),
+            "data_type_definition": self.data_type_definition,
+            "method_arguments": self.method_arguments,
             "unavailable_attributes": dict(self.unavailable),
             "device_attributes": dict(self.device_attributes),
             "errors": list(self.errors),
@@ -266,6 +283,9 @@ class NodeDetails:
     record: NodeRecord
     attributes: list[AttributeResult] = field(default_factory=list)
     references: list[ReferenceInfo] = field(default_factory=list)
+    #: Units and value range read from the node's own properties; ``None`` for a
+    #: node that is not a Variable.
+    engineering: EngineeringContext | None = None
 
 
 @dataclass(slots=True)
@@ -368,7 +388,14 @@ class AddressSpace:
             return None
         return max(0.0, (self.finished_at - self.started_at).total_seconds())
 
-    def namespace_uri(self, index: int) -> str | None:
+    def namespace_uri(self, index: int | None) -> str | None:
+        """The URI of ``index``, or ``None`` when the index is unknown.
+
+        ``None`` is accepted because :func:`compare.qualified_key` receives a
+        namespace index that may be missing (an unparsable NodeId).
+        """
+        if index is None:
+            return None
         for entry in self.namespaces:
             if entry.index == index:
                 return entry.uri

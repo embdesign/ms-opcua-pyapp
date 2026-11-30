@@ -295,7 +295,7 @@ ns=2;s=Recipe,Variable,Recipe,2,Recipe,urn:opcua-explorer:demo,i=12,String,-1,,3
 ns=2;s=Samples,Variable,Samples,2,Samples,urn:opcua-explorer:demo,i=11,Double,0,,3,CurrentRead;CurrentWrite,3,CurrentRead;CurrentWrite,i=63,BaseDataVariableType,Samples,,,,,,,1,1,,
 ns=2;s=SharedConfig,Object,SharedConfig,2,SharedConfig,urn:opcua-explorer:demo,,,,,,,,,i=58,BaseObjectType,SharedConfig,,,,,,,2,3,,
 ns=2;s=SharedThreshold,Variable,SharedThreshold,2,SharedThreshold,urn:opcua-explorer:demo,i=11,Double,-1,,3,CurrentRead;CurrentWrite,3,CurrentRead;CurrentWrite,i=63,BaseDataVariableType,SharedThreshold,,,,,,,1,1,,
-ns=2;s=Temperature,Variable,Temperature,2,Temperature,urn:opcua-explorer:demo,i=11,Double,-1,,3,CurrentRead;CurrentWrite,3,CurrentRead;CurrentWrite,i=63,BaseDataVariableType,Temperature,,,,,,,1,1,,
+ns=2;s=Temperature,Variable,Temperature,2,Temperature,urn:opcua-explorer:demo,i=11,Double,-1,,3,CurrentRead;CurrentWrite,3,CurrentRead;CurrentWrite,i=63,BaseDataVariableType,Temperature,,,,,,,3,1,,
 ns=2;s=Timestamp,Variable,Timestamp,2,Timestamp,urn:opcua-explorer:demo,i=13,DateTime,-1,,3,CurrentRead;CurrentWrite,3,CurrentRead;CurrentWrite,i=63,BaseDataVariableType,Timestamp,,,,,,,1,1,,
 ns=3;s=Extra,Object,Extra,3,Extra,urn:opcua-explorer:demo:extra,,,,,,,,,i=58,BaseObjectType,Extra,,,,,,,2,1,,
 ns=3;s=ExtraValue,Variable,ExtraValue,3,ExtraValue,urn:opcua-explorer:demo:extra,i=8,Int64,-1,,1,CurrentRead,1,CurrentRead,i=63,BaseDataVariableType,ExtraValue,,,,,,,1,1,,

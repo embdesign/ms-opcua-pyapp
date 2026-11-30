@@ -215,6 +215,6 @@ class TestRun:
         failed = [check for check in self.checks if check.status == STATUS_FAILED]
         for check in failed:
             lines.append(f"Failed:    {check.name} - {check.detail or check.error or ''}")
-        for check in self.coverage_limitations:
-            lines.append(f"Limitation: {check}")
+        for limitation in self.coverage_limitations:
+            lines.append(f"Limitation: {limitation}")
         return "\n".join(lines)

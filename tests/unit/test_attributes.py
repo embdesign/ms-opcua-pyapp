@@ -123,6 +123,25 @@ def test_role_permissions_render_role_and_permission_names() -> None:
     assert decode_permissions(0) == []
 
 
+def test_data_type_definition_is_normalised_to_a_stable_structure() -> None:
+    from opcua_explorer.opcua.attributes import _definition_structure
+
+    enum = ua.EnumDefinition()
+    enum.Fields = [ua.EnumField(Value=0, DisplayName=ua.LocalizedText(Text="Off"))]
+    assert _definition_structure(enum) == {"kind": "enum", "fields": [{"value": 0, "name": "Off"}]}
+
+    structure = ua.StructureDefinition()
+    structure.Fields = [
+        ua.StructureField(Name="Setpoint", DataType=ua.NodeId(11), ValueRank=-1, ArrayDimensions=None)
+    ]
+    assert _definition_structure(structure) == {
+        "kind": "structure",
+        "fields": [{"name": "Setpoint", "data_type": "i=11", "value_rank": -1, "array_dimensions": []}],
+    }
+
+    assert _definition_structure("not a definition") is None
+
+
 class _AttributeSession:
     def __init__(self, values: dict[ua.AttributeIds, ua.DataValue]) -> None:
         self.values = values

@@ -43,6 +43,9 @@ DEMO_EXTRA_NAMESPACE = "urn:opcua-explorer:demo:extra"
 DEMO_USERNAME = "demo"
 DEMO_PASSWORD = "demo-pass"
 
+#: Initial content of the demo's ``FileType`` object (readable and writable).
+DEMO_FILE_CONTENT = b"device=demo\nline=Line1\nspeed=1500\n"
+
 _logger = logging.getLogger(__name__)
 
 
@@ -104,6 +107,7 @@ class DemoModel:
     extra_value: Any
     start_method: Any
     custom_data_type: Any
+    device_config: Any = None
     event_generator: Any = None
     node_ids: dict[str, str] = field(default_factory=dict)
 
@@ -166,6 +170,22 @@ async def build_demo_server(
 
     temperature = await line1.add_variable(node_id("Temperature"), qname("Temperature"), 21.5)
     await temperature.set_writable()
+    # Engineering metadata lives in properties of the variable, not in an attribute:
+    # a BrowseName in namespace 0, as Part 8 defines it for an analog item.
+    await temperature.add_property(
+        ua.NodeId("Temperature.EngineeringUnits", index),
+        ua.QualifiedName("EngineeringUnits", 0),
+        ua.EUInformation(UnitId=4408652, DisplayName=ua.LocalizedText("°C")),
+        varianttype=ua.VariantType.ExtensionObject,
+        datatype=ua.ObjectIds.EUInformation,
+    )
+    await temperature.add_property(
+        ua.NodeId("Temperature.EURange", index),
+        ua.QualifiedName("EURange", 0),
+        ua.Range(Low=-40.0, High=120.0),
+        varianttype=ua.VariantType.ExtensionObject,
+        datatype=ua.ObjectIds.Range,
+    )
     pressure = await line1.add_variable(node_id("Pressure"), qname("Pressure"), 1013.25)
     await pressure.set_writable()
     recipe = await line1.add_variable(node_id("Recipe"), qname("Recipe"), "Line-1 standard")
@@ -206,6 +226,81 @@ async def build_demo_server(
         [ua.VariantType.Double],
         [ua.VariantType.String],
     )
+
+    # A Part 20 ``FileType`` object: its content is reachable only through the
+    # Open / Read / Write / Close methods. asyncua's instantiation creates the
+    # method nodes (BrowseNames in namespace 0) but no callbacks, so each one is
+    # linked here; a client resolves them by BrowseName because the instance has
+    # its own method NodeIds, not ``FileType_Open`` ...
+    device_config = await objects.add_object(
+        node_id("DeviceConfig"), qname("DeviceConfig"), objecttype=ua.ObjectIds.FileType
+    )
+    file_state: dict[str, Any] = {"data": bytearray(DEMO_FILE_CONTENT), "handles": {}, "next": 1}
+    file_size = await device_config.get_child(["Size"])
+    file_open_count = await device_config.get_child(["OpenCount"])
+    for property_name, property_value in (
+        ("Writable", True),
+        ("UserWritable", True),
+        ("MimeType", "text/plain"),
+    ):
+        await (await device_config.get_child([property_name])).write_value(property_value)
+    # Size is UInt64 and OpenCount is UInt32: a plain Python int is encoded as
+    # Int64 and the server refuses it with BadTypeMismatch.
+    await file_size.write_value(ua.Variant(len(file_state["data"]), ua.VariantType.UInt64))
+
+    def _variant_value(value: Any) -> Any:
+        return value.Value if isinstance(value, ua.Variant) else value
+
+    async def file_open(_parent: Any, mode: Any) -> list[ua.Variant]:
+        wanted = int(_variant_value(mode))
+        if wanted & int(ua.OpenFileMode.EraseExisting):
+            file_state["data"] = bytearray()
+        handle = int(file_state["next"])
+        file_state["next"] = handle + 1
+        position = len(file_state["data"]) if wanted & int(ua.OpenFileMode.Append) else 0
+        file_state["handles"][handle] = {"position": position}
+        await file_open_count.write_value(
+            ua.Variant(len(file_state["handles"]), ua.VariantType.UInt16)
+        )
+        return [ua.Variant(handle, ua.VariantType.UInt32)]
+
+    async def file_read(_parent: Any, file_handle: Any, length: Any) -> list[ua.Variant]:
+        entry = file_state["handles"].get(int(_variant_value(file_handle)))
+        if entry is None:
+            return [ua.Variant(b"", ua.VariantType.ByteString)]
+        start = int(entry["position"])
+        count = max(0, int(_variant_value(length)))
+        chunk = bytes(file_state["data"][start : start + count])
+        entry["position"] = start + len(chunk)
+        return [ua.Variant(chunk, ua.VariantType.ByteString)]
+
+    async def file_write(_parent: Any, file_handle: Any, payload: Any) -> list[ua.Variant]:
+        entry = file_state["handles"].get(int(_variant_value(file_handle)))
+        if entry is not None:
+            blob = bytes(_variant_value(payload) or b"")
+            data = file_state["data"]
+            start = int(entry["position"])
+            if start > len(data):
+                data.extend(b"\x00" * (start - len(data)))
+            data[start : start + len(blob)] = blob
+            entry["position"] = start + len(blob)
+            await file_size.write_value(ua.Variant(len(data), ua.VariantType.UInt64))
+        return []
+
+    async def file_close(_parent: Any, file_handle: Any) -> list[ua.Variant]:
+        file_state["handles"].pop(int(_variant_value(file_handle)), None)
+        await file_open_count.write_value(
+            ua.Variant(len(file_state["handles"]), ua.VariantType.UInt16)
+        )
+        return []
+
+    for method_name, callback in (
+        ("Open", file_open),
+        ("Read", file_read),
+        ("Write", file_write),
+        ("Close", file_close),
+    ):
+        server.link_method(await device_config.get_child([method_name]), callback)
 
     # A node referenced from two parents: a graph, not a tree.
     shared_config = await objects.add_object(node_id("SharedConfig"), qname("SharedConfig"))
@@ -265,6 +360,7 @@ async def build_demo_server(
         extra_value=extra_value,
         start_method=start_method,
         custom_data_type=custom_data_type,
+        device_config=device_config,
     )
     model.node_ids = {
         "objects": objects.nodeid.to_string(),
@@ -287,6 +383,7 @@ async def build_demo_server(
         "start_method": start_method.nodeid.to_string(),
         "custom_data_type": custom_data_type.nodeid.to_string(),
     }
+    model.node_ids["device_config"] = device_config.nodeid.to_string()
     return model
 
 
@@ -333,13 +430,17 @@ async def start_demo_server(
     update_values: bool = True,
     event_interval: float | None = None,
     history: bool = False,
+    event_history: bool = False,
 ) -> DemoModel:
     """Start a demo server and return its model (``model.endpoint`` is usable).
 
     ``event_interval`` (seconds) publishes a demo event on the Server object at
     that rate; it is off by default so ordinary runs stay deterministic.
     ``history`` historizes Temperature and Speed in the server's in-memory
-    history store so raw HistoryRead can be exercised.
+    history store so raw HistoryRead can be exercised. ``event_history``
+    historizes the events of the Server object as well; it publishes a demo
+    event every 500 ms when ``event_interval`` is not given, because a history
+    with nothing generated stays empty.
     """
     chosen_port = find_free_port(host) if port in (None, 0) else int(port)
     endpoint = f"opc.tcp://{host}:{chosen_port}"
@@ -357,12 +458,19 @@ async def start_demo_server(
     if update_values:
         task = asyncio.create_task(_update_values(model))
         model.server._demo_update_task = task
-    if event_interval and float(event_interval) > 0:
+    interval = float(event_interval) if event_interval and float(event_interval) > 0 else 0.0
+    if event_history and interval <= 0:
+        interval = 0.5
+    if interval > 0:
         model.event_generator = await model.server.get_event_generator(
             ua.ObjectIds.BaseEventType, ua.ObjectIds.Server
         )
-        event_task = asyncio.create_task(_emit_events(model, interval=float(event_interval)))
+        event_task = asyncio.create_task(_emit_events(model, interval=interval))
         model.server._demo_event_task = event_task
+    if event_history:
+        # The generator above adds the GeneratesEvent reference historian setup
+        # needs, so it must exist before the node is historized.
+        await model.server.historize_node_event(model.server.nodes.server, count=2_000)
     _logger.info("Demo server listening on %s", endpoint)
     return model
 
@@ -406,6 +514,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="historize Temperature and Speed in memory so raw HistoryRead can be exercised",
     )
+    parser.add_argument(
+        "--event-history",
+        action="store_true",
+        help=(
+            "historize events of the Server object so stored-event reads (ReadEventDetails) can be "
+            "exercised; publishes a demo event every 500 ms unless --event-interval is given"
+        ),
+    )
     parser.add_argument("--cert", help="server certificate (.der or .pem) to enable Basic256Sha256/SignAndEncrypt")
     parser.add_argument("--key", help="server private key (.pem)")
     parser.add_argument("--verbose", "-v", action="store_true", help="debug logging")
@@ -433,6 +549,7 @@ def main(argv: list[str] | None = None) -> int:
             update_values=not args.no_updates,
             event_interval=args.event_interval or None,
             history=args.history,
+            event_history=args.event_history,
         )
         print(f"Demo server running at {model.endpoint}")
         print(f"  namespaces: {DEMO_NAMESPACE} (index {model.namespace_index}), {DEMO_EXTRA_NAMESPACE}")
@@ -443,6 +560,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  events:     one demo event every {args.event_interval:g} s on the Server object (i=2253)")
         if args.history:
             print("  history:    Temperature and Speed are historized (raw HistoryRead only)")
+        if args.event_history:
+            print("  event data: Server events are historized (ReadEventDetails can be exercised)")
         print("Press Ctrl+C to stop.")
         try:
             while True:

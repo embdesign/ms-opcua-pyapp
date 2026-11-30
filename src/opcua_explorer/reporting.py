@@ -458,6 +458,7 @@ def render_comparison_html(result: ComparisonResult) -> str:
             else ("no (not in a snapshot)" if result.config.device else "no"),
         ),
         ("Values compared for", ", ".join(sorted(result.config.value_node_ids)) or "no node"),
+        ("All variable values compared", "yes" if result.config.compare_all_values else "no"),
         ("Float tolerance", result.config.float_tolerance),
         ("Ignore list", ", ".join(sorted(result.config.ignore_node_ids)) or "empty"),
         ("Reference nodes", result.reference_summary.get("nodes")),
@@ -500,11 +501,14 @@ def render_comparison_html(result: ComparisonResult) -> str:
         )
 
     for kind, title in _BUCKETS:
-        items = [item for item in result.differences if item.kind == kind]
-        if not items:
+        bucket_items = [item for item in result.differences if item.kind == kind]
+        if not bucket_items:
             continue
         parts.extend(
-            [f"<h2>{escape(title)} ({len(items)})</h2>", f'<div class="card">{_comparison_bucket_table(items)}</div>']
+            [
+                f"<h2>{escape(title)} ({len(bucket_items)})</h2>",
+                f'<div class="card">{_comparison_bucket_table(bucket_items)}</div>',
+            ]
         )
 
     if result.namespace_differences:

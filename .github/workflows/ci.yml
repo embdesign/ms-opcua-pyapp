@@ -1,0 +1,122 @@
+name: CI
+
+# Lint, typing and the test suite on every change. Bundles are deliberately not
+# built here - package.yml and release.yml do that - so a slow PyInstaller build
+# never delays the feedback a review needs.
+
+on:
+  push:
+    branches: [main, devel]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: lint + types
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # Exact version on purpose, matching the build action: after v7 this
+      # action no longer publishes moving major tags.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: true
+          python-version: "3.12"
+          cache-dependency-glob: uv.lock
+
+      - name: Sync environment
+        run: uv sync --locked --python 3.12
+
+      - name: Lint
+        run: uv run ruff check src tests scripts
+
+      # The Qt/asyncua-free modules only; see [tool.mypy] in pyproject.toml.
+      - name: Type-check the pure modules
+        run: uv run mypy
+
+      # Cheap guard that every cli_*.py has an entry point and is documented.
+      - name: Check the headless front ends are registered
+        run: uv run pytest tests/unit/test_cli_registration.py -q
+
+  unit:
+    name: unit (py${{ matrix.python-version }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every Python version pyproject.toml declares support for.
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+          cache-dependency-glob: uv.lock
+
+      - name: Sync environment
+        run: uv sync --locked --python ${{ matrix.python-version }}
+
+      # Network-free, so no demo server and no Qt runtime libraries are needed.
+      - name: Unit tests
+        run: uv run pytest tests/unit -q -n auto --dist loadscope
+
+  integration:
+    name: full suite (Linux)
+    runs-on: ubuntu-22.04
+    # The suite starts in-process demo servers and drives the real GUI offscreen;
+    # 8-15 min locally, longer on a shared two-core runner.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: true
+          python-version: "3.12"
+          cache-dependency-glob: uv.lock
+
+      - name: Sync environment
+        run: uv sync --locked --python 3.12
+
+      - name: Install the Linux Qt runtime libraries
+        uses: ./.github/actions/install-qt-runtime
+
+      # Includes tests/unit, so this job alone would catch a broken test too.
+      - name: Full test suite (headless GUI + in-process demo servers)
+        run: uv run pytest -q -n auto --dist loadscope --durations=15
+
+  windows:
+    name: unit (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: true
+          python-version: "3.12"
+          cache-dependency-glob: uv.lock
+
+      - name: Sync environment
+        run: uv sync --locked --python 3.12
+
+      # Only the unit suite: it is the network-free, Qt-free part, so it runs on
+      # a platform where the demo-server and GUI paths are still unverified
+      # (see AGENTS.md > Pitfalls). Passing here proves the pure modules and the
+      # CLI argument handling are portable; it is not a GUI guarantee.
+      - name: Unit tests
+        run: uv run pytest tests/unit -q

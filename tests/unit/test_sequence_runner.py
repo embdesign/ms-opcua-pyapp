@@ -460,7 +460,16 @@ async def test_method_arguments_are_typed_from_input_arguments():
     run = await SequenceRunner(device.client).run(sequence)
 
     assert run.status == STATUS_PASSED, run.error
-    assert device.client.calls == [("call", "ns=2;s=Device.SetLimit", [21.5])]
+    assert len(device.client.calls) == 1
+    _kind, method, arguments = device.client.calls[0]
+    assert method == "ns=2;s=Device.SetLimit"
+    (argument,) = arguments
+    # The argument is sent with the Variant type the server declared in
+    # InputArguments, not with a type inferred from the Python value (a plain int
+    # would be encoded as Int64 and a Byte/UInt32 parameter would be refused).
+    assert isinstance(argument, ua.Variant)
+    assert argument.Value == 21.5
+    assert argument.VariantType == ua.VariantType.Double
 
 
 async def test_abort_on_failure_false_continues_but_reports_the_failure():

@@ -89,6 +89,9 @@ _HIERARCHICAL_REFERENCE_NAMES = frozenset(
 )
 _HIERARCHICAL_REFERENCE_IDS = frozenset({"i=34", "i=35", "i=45", "i=46", "i=47"})
 
+#: Node classes that carry a value (bulk value comparison targets these).
+_VARIABLE_NODE_CLASSES = frozenset({"Variable", "VariableType"})
+
 #: Upper bounds that keep browse-path collection linear on graphs with many
 #: shared children (the demo model deliberately contains one).
 _MAX_PATHS_PER_NODE = 8
@@ -173,6 +176,12 @@ class ComparisonConfig:
       executable flags. They are only comparable when both snapshots were
       downloaded with ``TraversalConfig.include_device_attributes``; otherwise
       the result says so instead of pretending the devices match.
+
+    Values are compared for the nodes named in ``value_node_ids``, or for every
+    matched Variable/VariableType when ``compare_all_values`` is set. Both need
+    the snapshots to have read values (``TraversalConfig.include_values``); a
+    value that is missing on one side is reported as a difference, never as
+    equality.
     """
 
     tolerance: str = TOLERANCE_FUNCTIONAL
@@ -182,6 +191,11 @@ class ComparisonConfig:
     compare_references: bool = False
     #: Nodes whose value is compared (NodeId strings or qualified keys).
     value_node_ids: frozenset[str] = frozenset()
+    #: Compare the value of every matched Variable/VariableType, not only the
+    #: nodes named in ``value_node_ids``. Requires both snapshots to have read
+    #: values (``TraversalConfig.include_values``); otherwise the result warns
+    #: and compares only the values that are present.
+    compare_all_values: bool = False
     #: Compare the payload, not only status and variant type.
     compare_value_payload: bool = True
     #: Absolute tolerance for numeric payload comparison (0 = exact).
@@ -199,6 +213,7 @@ class ComparisonConfig:
             match_by_browse_path=bool(self.match_by_browse_path),
             compare_references=bool(self.compare_references),
             value_node_ids=frozenset(self.value_node_ids or ()),
+            compare_all_values=bool(self.compare_all_values),
             compare_value_payload=bool(self.compare_value_payload),
             float_tolerance=max(0.0, float(self.float_tolerance or 0.0)),
             ignore_node_ids=frozenset(self.ignore_node_ids or ()),
@@ -220,7 +235,8 @@ class ComparisonConfig:
             "tolerance": self.tolerance,
             "match_by_browse_path": self.match_by_browse_path,
             "compare_references": self.compare_references,
-            "value_node_ids": sorted(self.value_node_ids),
+            "value_noall_values": self.compare_all_values,
+            "compare_de_ids": sorted(self.value_node_ids),
             "compare_value_payload": self.compare_value_payload,
             "float_tolerance": self.float_tolerance,
             "ignore_node_ids": sorted(self.ignore_node_ids),
@@ -530,6 +546,17 @@ def _attribute_values(
     if device:
         for name, text in record.device_attributes.items():
             values[name] = text
+        # A DataTypeDefinition is compared field-by-field when the download kept
+        # its structured form; the bounded text (above) is only a fallback for a
+        # side that has no structure (a NodeSet2 model file, an unreadable
+        # definition).
+        if record.data_type_definition is not None:
+            values["DataTypeDefinition"] = record.data_type_definition
+        # A Method's InputArguments are compared field-by-field when the download
+        # read them; a method whose arguments could not be read is reported as
+        # unavailable (in ``unavailable``) rather than as an empty signature.
+        if record.method_arguments is not None:
+            values["InputArguments"] = record.method_arguments
     return values
 
 
@@ -862,6 +889,22 @@ def compare_address_spaces(
     value_reference = _lookup_keys(settings.value_node_ids, reference)
     value_candidate = _lookup_keys(settings.value_node_ids, candidate)
 
+    # Bulk value comparison needs values in both snapshots; when a side was
+    # downloaded without them, say so instead of silently comparing nothing.
+    if settings.compare_all_values:
+        missing_values = [
+            role
+            for role, snapshot in (("reference", reference), ("candidate", candidate))
+            if not snapshot.values_included
+        ]
+        if missing_values:
+            result.warnings.append(
+                "compare_all_values needs variable values in both snapshots, but the "
+                f"{' and '.join(missing_values)} side was downloaded without them; only the "
+                "values that are present were compared. Download again with 'include values' "
+                "enabled (or --values) to compare every variable value."
+            )
+
     matched, missing, extra = _match_nodes(reference_index, candidate_index, settings)
     collector = _Collector(result)
 
@@ -896,13 +939,22 @@ def compare_address_spaces(
             continue
 
         result.matched += 1
+        compare_values = (
+            reference_key in value_reference
+            or candidate_key in value_candidate
+            or (
+                settings.compare_all_values
+                and record_reference.node_class in _VARIABLE_NODE_CLASSES
+                and record_candidate.node_class in _VARIABLE_NODE_CLASSES
+            )
+        )
         differences, not_comparable = _compare_pair(
             record_reference,
             record_candidate,
             reference,
             candidate,
             settings,
-            compare_values=reference_key in value_reference or candidate_key in value_candidate,
+            compare_values=compare_values,
             compare_device_attributes=compare_device_attributes,
         )
         if not differences:

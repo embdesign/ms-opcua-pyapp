@@ -1,6 +1,6 @@
 # Task Handoff — OPC UA Explorer (`ms-opcua-pyapp`)
 
-Project repository `ms-opcua-pyapp`, distribution `opcua-explorer`, application version 0.1.2, package
+Project repository `ms-opcua-pyapp`, distribution `opcua-explorer`, application version 0.1.3, package
 `opcua_explorer`. This file records the current state, the rules a future change must respect, and what is still
 unverified. It is not a change log. Do not commit without the operator's authorization; make out-of-tree
 backups before bulk edits.
@@ -18,7 +18,7 @@ explicit confirmation.
 Completion criteria:
 
 1. Every capability claimed in `README.md` / `PLAN.md` exists in `src/opcua_explorer/` and is covered by a test.
-2. `uv run pytest -q` and `uvx ruff check src tests scripts` are green.
+2. `uv run pytest -q`, `uvx ruff check src tests scripts` and `uv run mypy` are green (CI runs all three).
 3. Persisted formats (project file, report JSON, CSV columns, NodeSet2) stay versioned and change only with a
    deliberate version bump.
 4. `README.md`, `PLAN.md`, `docs/architecture.md` and `AGENTS.md` agree with the code.
@@ -27,7 +27,7 @@ Completion criteria:
 
 **Complete for the delivered scope.** Nothing is blocked and no authorization is pending.
 
-796 tests pass (583 unit), ruff reports no findings, and the tree contains no debug leftovers. Remaining gaps
+1038 tests pass (761 unit), ruff and mypy report no findings, and the tree contains no debug leftovers. Remaining gaps
 are verification-only (Windows and a manual desktop session) and are listed under *Known issues and review
 findings* and *Next actions*.
 
@@ -75,6 +75,20 @@ A Good-but-empty result is normal and is reported with the node's `Historizing` 
 (`gui/tabs/history_tab.py`) exposes the raw read; `opcua-demo-server --history` historizes Temperature and Speed
 in asyncua's in-memory historian. There is **no** `Client.history_read` in asyncua 2.1.0 and no processed,
 aggregate, at-time or event-history helper — see `docs/api-verification.md`.
+
+**Alarm summary, stored events and HistoryUpdate — delivered (2026-11-22).**
+`opcua/condition_state.py` reads a condition object's `AckedState`/`ConfirmedState`/`EnabledState`/`Retain`
+components (and their Boolean `Id` properties) on demand and never tracks or infers state; the Events tab's
+**Read states** button and the Qt-free `opcua-conditions` command call it. `opcua/event_service.py` gained
+`read_event_history()` (one `ReadEventDetails` per page, the same filter builder and `build_notification()`
+mapping as the live path; rows are marked *stored* in the tab, `opcua-events --history` is the CLI twin).
+`opcua/history_service.py` gained the only `HistoryUpdate` path (`prepare_history_update` →
+`send_prepared_history_update` → `history_update`): insert/replace parsed `DataValue`s or delete a raw range on
+one node, a keyword-only `WriteAuthority`, one send, then a read-back that reports which timestamps are present.
+The History tab's **Update history ▸** and `opcua-history --update … --confirm` are the two surfaces. Verified
+asyncua facts (state variables are components, `PerformUpdateType` has no Delete member, the demo refuses updates)
+are in `docs/api-verification.md`; tests are `tests/unit/test_condition_state.py`,
+`tests/unit/test_event_history.py`, `tests/unit/test_history_update.py`, and their `tests/integration/` twins.
 
 **Server directory (FindServers) — delivered.** `OpcUaService.discover_servers()` sends one `FindServers` request
 on a temporary `SecurityPolicyNone` channel (the same channel-level pattern as GetEndpoints, inside
@@ -207,17 +221,19 @@ bundles are built now (GUI, export, compare).
 
 ## Verification
 
-Latest run: 2026-11-22 (release 0.1.2), Python 3.11.2, Linux, PySide6 6.11.3.
+Latest run: 2026-11-30, Python 3.11.2, Linux, PySide6 6.11.3.
 
 | Check | Command | Result |
 |---|---|---|
 | Environment | `uv sync --reinstall` | ok — also repairs a `.venv/bin/pytest` with a stale shebang (see `AGENTS.md`) |
-| Unit tests | `uv run pytest tests/unit -q` | **583 passed** |
-| Full suite | `uv run pytest -q` | **796 passed** (≈8 min on an idle host; up to ~15 min on a loaded one) |
+| Unit tests | `uv run pytest tests/unit -q` | **761 passed** |
+| Full suite | `uv run pytest -q` | **1038 passed** (≈3 min with `-n auto`; ≈8 min serial on an idle host, up to ~15 min on a loaded one) |
 | Lint | `uvx ruff check src tests scripts` | **All checks passed** |
+| Types | `uv run mypy` | **no issues in 34 files** (Qt/asyncua-free modules only, see `[tool.mypy]`) |
+| CI | `.github/workflows/ci.yml` | lint+types, unit on Python 3.11–3.13, full suite on Linux, unit on Windows |
 | Repository hygiene | `git check-ignore -v` on secret/artefact paths | ignored: `.env`, `.env.local`, `*.pem`, `*.der`, `*.key`, `*.p12`, `*.log`, `*.pcap`, `dist/`, `build/`, `*.egg-info/`, `.mypy_cache/`, `htmlcov/`, `.coverage`, `.cache/`, `.vscode/settings.json`; trackable: `examples/*.json`, `uv.lock`, `.vscode/extensions.json` |
 | Debug leftovers | `grep -rn -E "TODO\|FIXME\|XXX\|HACK\|breakpoint\(" src tests scripts` | no matches; `print()` in `src/` is only user-facing output (`cli.py`, `cli_compare.py`, `cli_sequence.py`) and the demo-server banner |
-| Broad handlers | `grep -rn "except Exception" src \| wc -l` | 128 — deliberate boundaries, see *Known issues* |
+| Broad handlers | `grep -rn "except Exception" src \| wc -l` | 146 — deliberate boundaries, see *Known issues* |
 
 The optional `lxml` extra (`uv sync --extra validation`) was not exercised separately (`lxml` is already
 installed through the dev group); `examples/` matches the current formats and is regenerated whenever a format
@@ -227,20 +243,20 @@ changes.
 
 Verified:
 
-- **Full-suite runtime varies with host load**: ≈3.5 min idle, up to ~15 min on a loaded machine. All 796 tests
+- **Full-suite runtime varies with host load**: ≈3.5 min idle, up to ~15 min on a loaded machine. All 1038 tests
   pass; the variance is scheduling/IO contention, not failures.
-- **128 broad `except Exception` handlers** in `src/` (`client_service.py` 10, `write_service.py` 8,
+- **146 broad `except Exception` handlers** in `src/` (`client_service.py` 10, `write_service.py` 8,
   `type_support.py` 8, `attributes.py` 8, `test_runner.py` 7, `nodeset2.py` 7, `event_service.py` 7, …).
   Most are deliberate boundaries (best-effort
   teardown, diagnostics for arbitrary server values); do not remove them wholesale without checking the failure
   semantics.
-- **Module sizes (verified 2026-11-22)**: `opcua/write_service.py` 1008 lines is the largest source module — it is
+- **Module sizes (verified 2026-11-30)**: `opcua/write_service.py` 1035 lines is the largest source module — it is
   the single write/call implementation and deliberately holds prepare/send/verify in one place; then
-  `compare.py` 896, `opcua/test_runner.py` 816 and `opcua/nodeset2.py` 815. Split further only when a new
+  `compare.py` 984, `opcua/test_runner.py` 816 and `opcua/nodeset2.py` 815. Split further only when a new
   concern appears, not to move the number.
-- **Longest test modules**: `tests/unit/test_sequence_runner.py` (~684 lines) and `tests/unit/test_compare.py`
-  (~520), then `tests/unit/test_event_service.py` (~407), `tests/integration/test_client_service.py` (~352) and
-  `tests/integration/test_gui_monitor.py` (~350); grouped by concern, not
+- **Longest test modules**: `tests/unit/test_sequence_runner.py` (~693 lines) and `tests/unit/test_compare.py`
+  (~579), then `tests/integration/test_gui_monitor.py` (~463), `tests/unit/test_event_service.py` (~407) and
+  `tests/integration/test_client_service.py` (~352); grouped by concern, not
   by accident.
 - **A manual two-session run on a real desktop is still worthwhile**: the selection-isolation and monitor
   behaviour are covered headless only.
@@ -263,12 +279,10 @@ Required: none.
 
 Optional, in priority order:
 
-1. **Commit the sequence work** — the comparison/sequence sources, docs and examples are modified or untracked
-   on branch `devel_feature_rw_node`. Needs explicit operator authorization; nothing is staged today.
-2. **Manual desktop run**: two sessions against `uv run opcua-demo-server`, live monitor plus “All monitors”,
+1. **Manual desktop run**: two sessions against `uv run opcua-demo-server`, live monitor plus “All monitors”,
    project save/open, guarded write with the confirmation accepted and declined.
-3. **Windows run** of install → connect → export before any release claim.
-4. **Regenerate `examples/`** only when an export or report format changes
+2. **Windows run** of install → connect → export before any release claim.
+3. **Regenerate `examples/`** only when an export or report format changes
    (`uv run python scripts/generate_example_exports.py`, `…_report.py`, `…_nodeset.py`).
 
 ## How to resume

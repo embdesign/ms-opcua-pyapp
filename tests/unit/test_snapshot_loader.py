@@ -191,7 +191,7 @@ def test_device_attributes_round_trip_and_version_1_documents_still_load(sample_
     }
 
     document = snapshot_to_document(sample_snapshot)
-    assert document["format_version"] == 2
+    assert document["format_version"] == 3
     assert document["source"]["traversal"]["include_device_attributes"] is True
 
     restored = snapshot_from_document(document)

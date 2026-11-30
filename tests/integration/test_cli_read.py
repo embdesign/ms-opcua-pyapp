@@ -52,3 +52,20 @@ async def test_cli_read_can_read_a_non_value_attribute(demo_model, tmp_path, cap
 
     assert code == 0
     assert "Temperature" in capsys.readouterr().out
+
+
+async def test_cli_read_can_read_the_engineering_units_and_range(demo_model, tmp_path, capsys) -> None:
+    node = demo_model.node_ids["temperature"]
+
+    units_code = await asyncio.to_thread(
+        cli_read.main, _argv(tmp_path, demo_model, "--node", node, "--attribute", "EngineeringUnits")
+    )
+    assert units_code == 0
+    assert "°C" in capsys.readouterr().out
+
+    range_code = await asyncio.to_thread(
+        cli_read.main, _argv(tmp_path, demo_model, "--node", node, "--attribute", "EURange", "--json")
+    )
+    assert range_code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["reads"][0]["value"] == "-40 … 120"

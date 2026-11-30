@@ -8,7 +8,7 @@ from typing import Any
 
 from ..defaults import DEFAULT_READ_MAX_AGE_MS, MAX_READ_MAX_AGE_MS
 from .common import iso_utc, utc_now
-from .graph import ValueSnapshot
+from .graph import AttributeResult, ValueSnapshot
 
 #: ``TimestampsToReturn`` names this client offers; the server may still return
 #: fewer timestamps than asked for.
@@ -74,4 +74,104 @@ class ValueReadResult:
             "duration_ms": round(self.duration_ms, 3),
             "detail": self.detail,
             "received_at": iso_utc(self.received_at),
+        }
+
+
+def _number(value: float | None) -> str:
+    """Render a range bound without invented precision (``0``, ``1013.25``)."""
+    if value is None:
+        return ""
+    return f"{value:g}"
+
+
+@dataclass(slots=True)
+class EngineeringContext:
+    """Engineering metadata of one Variable, read from the node's own properties.
+
+    The client never invents these values: ``units``/``unit_id`` come from an
+    ``EngineeringUnits`` property (an ``EUInformation`` structure) and
+    ``low``/``high`` from an ``EURange`` property (a ``Range`` structure), both
+    read once for the selected node. A property the node does not expose stays
+    ``None`` with an empty status and produces no row; a property that is exposed
+    but unreadable or not of the expected structure is reported instead of being
+    guessed.
+    """
+
+    node_id: str = ""
+    units: str | None = None
+    unit_id: int | None = None
+    unit_namespace_uri: str = ""
+    low: float | None = None
+    high: float | None = None
+    #: ``"Good"`` when the property was read, the StatusCode text when it exists
+    #: but could not be read, ``""`` when the node does not expose it at all.
+    units_status: str = ""
+    range_status: str = ""
+    #: Structure/decode findings (for example a property that is not a ``Range``).
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def has_units(self) -> bool:
+        return self.units is not None
+
+    @property
+    def has_range(self) -> bool:
+        return self.low is not None and self.high is not None
+
+    def is_empty(self) -> bool:
+        """True when the node exposed nothing and nothing failed."""
+        return not (self.has_units or self.has_range or self.problems or self.units_status or self.range_status)
+
+    def range_text(self) -> str:
+        """``"0 … 100"`` for the engineering range, or ``""`` without one."""
+        if not self.has_range:
+            return ""
+        return f"{_number(self.low)} … {_number(self.high)}"
+
+    def summary_text(self) -> str:
+        """One line for the value panel: ``"°C · range 0 … 100"``."""
+        parts: list[str] = []
+        if self.has_units:
+            parts.append(str(self.units))
+        if self.has_range:
+            parts.append(f"range {self.range_text()}")
+        parts.extend(self.problems)
+        return " · ".join(parts)
+
+    def attribute_rows(self) -> list[AttributeResult]:
+        """The detail rows for the properties that exist (or failed to read)."""
+        rows: list[AttributeResult] = []
+        if self.units_status or self.has_units:
+            rows.append(
+                AttributeResult(
+                    attribute="EngineeringUnits",
+                    value=self.units,
+                    status=self.units_status or "Good",
+                    ok=self.units_status in ("", "Good") and self.has_units,
+                    display=self.units,
+                )
+            )
+        if self.range_status or self.has_range:
+            rows.append(
+                AttributeResult(
+                    attribute="EURange",
+                    value={"low": self.low, "high": self.high} if self.has_range else None,
+                    status=self.range_status or "Good",
+                    ok=self.range_status in ("", "Good") and self.has_range,
+                    display=self.range_text() or None,
+                )
+            )
+        return rows
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "node_id": self.node_id,
+            "units": self.units,
+            "unit_id": self.unit_id,
+            "unit_namespace_uri": self.unit_namespace_uri,
+            "low": self.low,
+            "high": self.high,
+            "units_status": self.units_status,
+            "range_status": self.range_status,
+            "problems": list(self.problems),
         }

@@ -17,7 +17,7 @@
     ],
     "max_differences": 2000
   },
-  "matched": 694,
+  "matched": 696,
   "ignored": 1,
   "difference_count": 3,
   "counts": {
@@ -28,24 +28,24 @@
     "truncated": 0
   },
   "reference_differences": 1,
-  "reference_edges_not_compared": 1145,
+  "reference_edges_not_compared": 1149,
   "device_attributes_compared": false,
   "namespace_differences": [],
   "warnings": [
-    "572 reference(s) on the reference side and 573 on the candidate side point to nodes outside that download (types in another namespace, nodes under a different root); they are not part of the reference comparison. Download a wider scope to include them."
+    "574 reference(s) on the reference side and 575 on the candidate side point to nodes outside that download (types in another namespace, nodes under a different root); they are not part of the reference comparison. Download a wider scope to include them."
   ],
   "limitations": [
     "A comparison reflects what each session was allowed to browse and read with the identity it used. It is evidence of structural agreement for that scope, not proof that both servers behave identically."
   ],
   "reference": {
-    "nodes": 696,
-    "references": 1270,
-    "references_to_nodes_outside_snapshot": 571,
+    "nodes": 698,
+    "references": 1274,
+    "references_to_nodes_outside_snapshot": 573,
     "namespaces_recorded": 4,
     "node_classes": {
       "Method": 133,
       "Object": 82,
-      "Variable": 481
+      "Variable": 483
     },
     "values_included": true,
     "cancelled": false,
@@ -53,19 +53,19 @@
     "inaccessible_nodes": 0,
     "unsupported_value_encodings": 0,
     "errors": 0,
-    "duration_seconds": 0.995,
-    "started_at_utc": "2026-11-22T11:15:59.175Z",
-    "finished_at_utc": "2026-11-22T11:16:00.170Z"
+    "duration_seconds": 0.473,
+    "started_at_utc": "2026-11-24T09:45:20.532Z",
+    "finished_at_utc": "2026-11-24T09:45:21.004Z"
   },
   "candidate": {
-    "nodes": 696,
-    "references": 1270,
-    "references_to_nodes_outside_snapshot": 572,
+    "nodes": 698,
+    "references": 1274,
+    "references_to_nodes_outside_snapshot": 574,
     "namespaces_recorded": 4,
     "node_classes": {
       "Method": 133,
       "Object": 83,
-      "Variable": 480
+      "Variable": 482
     },
     "values_included": true,
     "cancelled": false,
@@ -73,9 +73,9 @@
     "inaccessible_nodes": 0,
     "unsupported_value_encodings": 0,
     "errors": 0,
-    "duration_seconds": 0.941,
-    "started_at_utc": "2026-11-22T11:16:00.186Z",
-    "finished_at_utc": "2026-11-22T11:16:01.127Z"
+    "duration_seconds": 0.381,
+    "started_at_utc": "2026-11-24T09:45:21.010Z",
+    "finished_at_utc": "2026-11-24T09:45:21.391Z"
   },
   "differences": [
     {
@@ -146,6 +146,6 @@
       "reference_type": "HasProperty"
     }
   ],
-  "generated_at_utc": "2026-11-22T11:16:01.405Z",
+  "generated_at_utc": "2026-11-24T09:45:22.022Z",
   "disclaimer": "A comparison reflects what each session was allowed to browse and read with the identity it used. It is evidence of structural agreement for that scope, not proof that both servers behave identically."
 }

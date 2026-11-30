@@ -1,28 +1,28 @@
 # PLAN — OPC UA Explorer
 
-Status: **complete and maintained** (verified 2026-11-16). The scope described in §1 is implemented and
+Status: **complete and maintained** (verified 2026-11-30). The scope described in §1 is implemented and
 covered by tests, including the device-independent sequence runner for operator-written control workflows
-(§6, delivered in this change with engine, GUI, persistence, CLI and examples).
+(§6, delivered with engine, GUI, persistence, CLI and examples).
 
 ## 1. Delivered scope
 
 | Area | Delivered |
 |---|---|
-| Connection & security | Endpoint discovery, **FindServers directory lookup** (LDS/GDS or any server, optional application-URI filter, advertised URL adoption), policy/mode selection without downgrade, anonymous/username/certificate identity, client certificate & key, explicit server-certificate approval, trust-store management, timeouts, connection profiles (no secrets) |
+| Connection & security | Endpoint discovery, **FindServers directory lookup** (LDS/GDS or any server, optional application-URI filter, advertised URL adoption), policy/mode selection without downgrade, anonymous/username/certificate identity, client certificate & key, **local client-certificate creation** (self-signed or CSR, application URI as subjectAltName, unencrypted key with mode 600, never overwrites), and a local pre-connect check of the selected pair (expiry, application URI, key match) that warns instead of blocking, explicit server-certificate approval, trust-store management (approved certificates, **CA anchors** and **CRLs**), a local **chain and revocation report** shown at review time, timeouts, connection profiles (no secrets), **Ctrl+C / *Copy all rows* on the advertised-endpoint table**, and an endpoint table that only ever shows the answer of the last *Discover endpoints* press (the previous rows are withdrawn while the new endpoint is asked, and a failed or cancelled discovery leaves the table empty with the reason) |
 | Resilience | Automatic reconnect with exponential backoff (default on), explicit release on link loss when disabled, clear GUI states and diagnostics |
-| Address space | Lazy tree from Root/Objects or any NodeId with a browse filter (reference type, direction, include subtypes, `NodeClassMask`), attributes and references panel, explicit value read with `IndexRange`/`MaxAge`/`TimestampsToReturn`, copy NodeId, search in a downloaded snapshot, session-local live-monitor markers |
+| Address space | Lazy tree from Root/Objects or any NodeId with a browse filter (reference type, direction, include subtypes, `NodeClassMask`), attributes and references panel, **Ctrl+C copies the selected rows of either panel as tab-separated text** (context menu: *Copy all rows*), explicit value read with `IndexRange`/`MaxAge`/`TimestampsToReturn`, **engineering units and value range** of the selected variable read from its `EngineeringUnits`/`EURange` properties, copy NodeId, search in a downloaded snapshot, session-local live-monitor markers |
 | Download & export | Bounded graph traversal with namespace filter, depth/node budget, concurrency/batch size, continuation-point handling, progress/cancel; explicit value/description switches and a coverage report of what is and is not in the snapshot; JSON, CSV and NodeSet2 XML |
 | NodeSet2 | Dependency closure (parents, supertypes, type definitions, encodings, type members, method argument properties), missing-dependency and unsupported-DataType reports, optional XSD validation |
 | Headless export | `opcua-export` command (Qt-free): same download/NodeSet2 pipeline as the GUI, endpoint/scope/namespace/security options, JSON manifest, explicit certificate approval, exit codes for scripting |
-| Live monitoring | One data-change subscription per session, in-place latest values, bounded notification log, pause/clear, add/remove while running, configurable intervals, optional `DataChangeFilter` (trigger + absolute/percent deadband), `SetMonitoringMode` (Reporting/Sampling/Disabled) and live interval changes by `ModifySubscription`/`ModifyMonitoredItems` |
-| Events | One event subscription per session on explicit source nodes, server-driven field selection (BaseEventType or a named type), bounded event log with per-field detail, add/remove sources while running, per-source StatusCode reporting, and one confirmed `Acknowledge` method call for a selected condition event plus one unconfirmed `ConditionRefresh` call on the running subscription (no `Confirm`/`Enable`, never retried) |
-| Server status | One batched Read of ServerStatus (state, times, uptime, shutdown fields), the ServerDiagnostics summary, ServerCapabilities limits and this session's live-monitor view; optional null values are reported as not provided. The same snapshot is available headlessly through `opcua-status` |
-| History | `HistoryRead` of one variable with an optional From/To range, a value cap, raw values or one aggregate (average/minimum/maximum/count with a processing interval); continuation points are followed up to a fixed limit and released, values are decoded and sorted oldest-first, the numeric values are also drawn as a trend chart, and a non-historizing node is reported as such instead of as an error |
+| Live monitoring | One data-change subscription per session, in-place latest values, bounded notification log with `Export log…` (versioned JSON/CSV of the rows held), a trend chart of the selected node built from the notifications that arrived (receive-time axis, non-numeric values counted, bounded buffer that names what it dropped), pause/clear, add/remove while running, configurable intervals, optional `DataChangeFilter` (trigger + absolute/percent deadband), `SetMonitoringMode` (Reporting/Sampling/Disabled) and live interval changes by `ModifySubscription`/`ModifyMonitoredItems` |
+| Events | One event subscription per session on explicit source nodes, server-driven field selection (BaseEventType or a named type), bounded event log with per-field detail and `Export log…` (versioned JSON/CSV of the rows held), add/remove sources while running, per-source StatusCode reporting, the five condition methods of the selected event (one confirmed `Acknowledge`, `Confirm`, `Enable`, `Disable` or `AddComment` call each, sent once), one unconfirmed `ConditionRefresh` call on the running subscription (never retried), stored-event reads (`ReadEventDetails` on one source, same filter and field mapping, rows marked *stored*, also `opcua-events --history`) and an on-demand **alarm summary** that reads each condition object's `AckedState`/`ConfirmedState`/`EnabledState`/`Retain` (also `opcua-conditions`) |
+| Server status | One batched Read of ServerStatus (state, times, uptime, shutdown fields), the ServerDiagnostics summary, ServerCapabilities limits and this session's live-monitor view; optional null values are reported as not provided; **Ctrl+C / *Copy all rows* on both tables**. The same snapshot is available headlessly through `opcua-status`, and the tab's *Export snapshot…* writes that same document |
+| History | `HistoryRead` of one variable with an optional From/To range, a value cap, raw values or one aggregate (average/minimum/maximum/count with a processing interval); continuation points are followed up to a fixed limit and released, values are decoded and sorted oldest-first, the numeric values are also drawn as a trend chart, and a non-historizing node is reported as such instead of as an error. One confirmed `HistoryUpdate` per request — insert/replace parsed values or delete a range on one node — after a preview, with a single send and a read-back that reports which requested timestamps are present (also `opcua-history --update`); the values of one read are exported as the same versioned JSON document and CSV columns `opcua-history` prints |
 | Functional tests | 11 checks (discovery, session, namespaces, browse root/target, attributes, value read, subscription creation/notifications, latency, opt-in connection recovery), plus guarded single-target write and method-call checks (below); the same suite runs headlessly through `opcua-check` and writes the same JSON/HTML report |
 | Node management | One confirmed `AddNodes` (an `Object` or `Variable` below a parent, server-assigned NodeId, read back) and one confirmed `DeleteNodes` (references deleted with the node, verified by reading it again) in the **Write & call** page, and headlessly through `opcua-nodes` (also for a `DisplayName`/`Description` write); admin-only on `UserRole.Admin` servers |
-| Guarded operations | Interactive **Write & call** page (one confirmed write with read-back and optional verified restore, one confirmed `DisplayName`/`Description` write with read-back, one confirmed method call with the server's `InputArguments` and output) plus single-target write and method-call checks, DataType/ValueRank and `InputArguments` validation, explicit confirmation, optional restore, read-back verification |
+| Guarded operations | Interactive **Write & call** page (one confirmed write with read-back and optional verified restore, one confirmed `DisplayName`/`Description` write with read-back, one confirmed method call with the server's `InputArguments` and output, **one device-file read or write through a `FileType` object** — bounded, chunked, sent once per chunk, a write confirmed and followed by a bounded read-back prefix, also `opcua-file`) plus single-target write and method-call checks, DataType/ValueRank and `InputArguments` validation, explicit confirmation, optional restore, read-back verification |
 | Reports | Versioned JSON and self-contained HTML reports with security configuration, environment, StatusCodes, durations, coverage limitations |
-| Model comparison | `compare.py` (Qt/asyncua-free), the shared **Compare** tab and the `opcua-compare` command: structural comparison of two address spaces — namespace-URI identity, browse-path fallback for renumbered NodeIds, functional/strict/device tolerance (device adds write masks, historizing, sampling interval, permissions), value comparison for named nodes, ignore list, warnings for partial snapshots, versioned JSON/HTML reports, exit code 3 as a CI gate. Either side may be a saved JSON export (`exporters/json_loader.py`), so a retired device stays comparable |
+| Model comparison | `compare.py` (Qt/asyncua-free), the shared **Compare** tab and the `opcua-compare` command: structural comparison of two address spaces — namespace-URI identity, browse-path fallback for renumbered NodeIds, functional/strict/device tolerance (device adds write masks, historizing, sampling interval, permissions, a field-by-field `DataTypeDefinition` comparison and a field-by-field method-signature comparison), value comparison for named nodes or for every matched variable (`--compare-all-values`), ignore list, warnings for partial snapshots, versioned JSON/HTML reports, exit code 3 as a CI gate. Either side may be a saved file — a JSON export (`exporters/json_loader.py`) or a **NodeSet2 model file** (`exporters/nodeset2_loader.py`) — so a retired device stays comparable and a device can be checked against the model its vendor published |
 | Sessions & projects | Several independent sessions per window, shared trust store and asyncio loop; versioned project files (version 2) with per-session configuration and editor state, never secrets |
 | Sequences | Operator-written sequence documents (`opcua-explorer-sequence` v1): preconditions, user-defined gate (acquire / verify / keepalive / release) and body (`write`, `expect`, `assert`, `ensure`, `call`, `delay`, `wait_until`), `${name}` inputs, dry run, browse-path addressing, run timeline, and the Qt-free `opcua-run-sequence` command |
 | Demo & examples | Local demo server with a graph-shaped model; example JSON/CSV/NodeSet2 exports and sample reports |
@@ -34,10 +34,11 @@ src/opcua_explorer/
 ├── gui/            window shell, one workspace per session, tabs, Qt↔asyncio bridge
 ├── cli.py          opcua-export: headless NodeSet2 export (same services, no Qt)
 ├── opcua/          client service, security, browse, attributes, traversal, serialize,
-│                   monitor, events, NodeSet2 (+ validation), check support, test runner,
-│                   guarded operations, write service, type support, path support,
-│                   sequence runner, shared UA names
-├── exporters/      JSON and CSV writers, JSON snapshot loader
+│                   monitor, events (+ stored events), condition state, NodeSet2
+│                   (+ validation), check support, test runner, guarded operations,
+│                   write service, history (read + one update), type support, path
+│                   support, sequence runner, shared UA names
+├── exporters/      JSON and CSV writers, JSON snapshot loader, NodeSet2 loader
 ├── models/         plain dataclasses shared by every layer (one module per feature cluster)
 ├── config.py       settings, profiles, trust store
 ├── defaults.py     single definition of numeric defaults
@@ -46,13 +47,16 @@ src/opcua_explorer/
 ├── operator_text.py safety confirmation and diagnostics text (Qt-free)
 ├── reporting.py    JSON/HTML reports
 ├── compare.py      structural comparison of two address-space snapshots (Qt/asyncua-free)
+├── certificate_creation.py  local client certificate / signing request (pure, no Qt/asyncua)
 ├── sequence_document.py  read/validate *.opcua-sequence.json (Qt/asyncua-free)
 ├── cli_compare.py  opcua-compare: headless comparison (same services, no Qt)
 ├── cli_read.py     opcua-read: headless attribute read (Qt-free)
 ├── cli_monitor.py  opcua-monitor: headless data-change monitor (Qt-free)
-├── cli_history.py  opcua-history: headless raw-history read (Qt-free)
+├── cli_history.py  opcua-history: headless history read + one confirmed HistoryUpdate (Qt-free)
+├── cli_conditions.py  opcua-conditions: headless alarm summary, condition state read on demand (Qt-free)
 ├── cli_write.py    opcua-write: headless guarded single write (Qt-free, --confirm)
 ├── cli_sequence.py opcua-run-sequence: headless run of a sequence document (Qt-free)
+├── cli_certificate.py  opcua-certificate: local certificate / CSR creation (Qt-free)
 ├── logging_setup.py log bus and secret redaction
 └── demo/           local demo server
 ```
@@ -64,12 +68,16 @@ Recent changes and verification history are in `HANDOFF.md`.
 
 ```bash
 uv sync
-uv run pytest -q                  # 796 passed, ~8–15 min
-uv run pytest tests/unit -q       # 583 passed, ~8 s
+uv run pytest -q                  # 1038 passed, ~8–15 min
+uv run pytest tests/unit -q       # 761 passed, ~14 s
 uvx ruff check src tests scripts  # clean
+uv run mypy                       # clean; typing gate for the Qt/asyncua-free modules
 uv run opcua-explorer             # launch the GUI
 uv run opcua-export --help        # headless NodeSet2 export
 ```
+
+All of these run in CI (`.github/workflows/ci.yml`): lint + typing, the unit suite on Python 3.11/3.12/3.13,
+the full suite on Linux and the unit suite on Windows.
 
 Integration tests start in-process demo servers on free loopback ports; GUI tests run headless
 (`QT_QPA_PLATFORM=offscreen`). Windows paths are not executable on this Linux host.
@@ -78,23 +86,58 @@ Integration tests start in-process demo servers on free loopback ports; GUI test
 
 - Node management is one node per request, never a batch: no child check before a delete, no undo, no reference
   editing, and servers usually restrict it to administrators.
+- Certificate creation is local only: one self-signed certificate or one signing request plus an unencrypted
+  private key (mode 600). No CA, no GDS registration, no trust-list push and nothing installed on a server.
+  The pre-connect check reports what is wrong locally (expiry, missing application URI, key mismatch) but
+  never refuses a connection on its own: the server's StatusCode remains the verdict.
+- Exported monitor and event logs are snapshots of the bounded tables (`Keep rows`), not recordings: the GUI
+  buttons and `opcua-monitor`/`opcua-events --output` write the rows a front end holds, in the same versioned
+  JSON or CSV, and never re-read the server for the export.
 - Browse filters (reference type, direction, subtypes, `NodeClassMask`) are requests; the tree is a navigation
   aid and an export always uses the unfiltered hierarchical traversal.
 - A value read's `IndexRange`, `MaxAge` and `TimestampsToReturn` are requests: the NumericRange is validated
   locally, but the server decides whether it slices, caches or returns the timestamps it was asked for.
+- **An imported NodeSet2 file is a model, not a capture.** The loader reads the node elements, their comparison
+  attributes and the reference graph (aliases resolved, inverse references normalised, UANodeSet schema defaults
+  applied: ValueRank -1 and AccessLevel/UserAccessLevel = CurrentRead when absent). It has no timestamps, no
+  connection and **no device attributes**, so the `device` tolerance reports them as not compared; values are
+  decoded for built-in scalars and their 1-D arrays only, and structures/ExtensionObjects/StatusCodes are counted
+  in the file's limitations instead of being compared as text. The XML is not schema-validated, and a document
+  with a `DOCTYPE`/entity declaration is refused.
+- **Trust is still a fingerprint decision; chains and CRLs are evidence.** `opcua/certificate_chain.py` reports
+  offline whether a presented certificate chains to a CA anchor in the trust store and whether a loaded CRL
+  lists it as revoked. It never accepts a certificate: only the approved fingerprint (or an explicit
+  `--trust-server-certificate` / dialog confirmation) does that, and an imported anchor is deliberately not an
+  approval. A missing, expired or wrongly signed CRL, and an issuer that is not in the trust store, are
+  reported as unknown/incomplete — never as "not revoked" — the evidence is not re-checked after approval, and
+  there is no CRL fetching, no delta CRL and no **OCSP** (a responder call the tool does not make).
+- **OPC UA Part 6 ECC cannot be selected.** asyncua 2.1.0 (pinned; it is also the newest release) implements
+  the RSA policies only, so an ECC-only endpoint is reported by policy name with that reason and `--policy`
+  refuses an ECC name the same way. The client does not implement its own secure channel.
+- Engineering units and the value range are the node's own `EngineeringUnits`/`EURange` **properties**, read once
+  for the selected node (one Browse and one batched Read) and shown next to its value. Nothing is inferred, no
+  unit conversion or scaling is applied, and a node that exposes neither shows neither; the properties are not
+  part of a download or an export.
 - The server directory is a lookup only: one `FindServers` call per request on a temporary unencrypted channel.
   Entries are unverified application descriptions; there is no multicast discovery, no `FindServersOnNetwork`,
   no `RegisterServer` and no automatic connection to a found application.
-- Values are point-in-time reads; history is raw or one aggregate (no read-at-time, no event
-  history, no `HistoryUpdate`), and the server's historian decides what exists and in which order it is
-  returned. The History trend chart plots exactly the numbers of one read (no second read, no interpolation);
-  non-numeric values are counted instead of plotted.
-- Events are notifications, not alarm management: sources are subscription-only. There are two condition
-  actions: one operator-confirmed `Acknowledge` method call for a selected condition event, and one
+- Values are point-in-time reads; history is raw or one aggregate (no read-at-time, no modified history),
+  and the server's historian decides what exists and in which order it is returned. Stored events are read with
+  one `ReadEventDetails` per source. `HistoryUpdate` is one node per request — insert/replace values or delete a
+  range, never a batch over nodes, never a retry, no undo — and servers usually allow it for privileged users
+  only; the read-back is evidence, not proof that the historian kept the values. The History trend chart plots
+  exactly the numbers of one read (no second read, no interpolation); non-numeric values are counted instead of
+  plotted.
+- Events are notifications; the condition methods are one-shot commands. Sources are subscription-only. One
+  selected condition event can be sent to its own methods — `Acknowledge`, `Confirm`, `Enable`, `Disable` and
+  `AddComment` — each one operator-confirmed method call under `operator-dialog` authority, plus one
   `ConditionRefresh` call on the running subscription (no dialog, because it stores nothing; its
-  `RefreshStart`/`RefreshEnd` events are the only evidence). Both are reachable headlessly through
-  `opcua-events` (`--refresh`, and `--acknowledge … --confirm`). No `Confirm`/`Enable`/`AddComment`, no retry, no
-  automatic acknowledgement, no `ConditionRefresh2`, no event history. Event sources are session state.
+  `RefreshStart`/`RefreshEnd` events are the only evidence). All of them are reachable headlessly through
+  `opcua-events` (`--refresh`, `--acknowledge … --confirm`, `--condition-action ACTION --eventid … --confirm`).
+  Condition **state** is read on demand from the condition object's own variables (alarm summary,
+  `opcua-conditions`); the client tracks no transition history, never infers state from an event, never retries,
+  never acknowledges automatically, and has no `ConditionRefresh2` or dialog creation. Stored events are read from
+  the server and are not kept by the client.
 - `EventNotifier` and the other details-only attributes are read for the selected node, not downloaded; the
   JSON/CSV snapshot format is unchanged and the tree does not mark event sources.
 - Server status/diagnostics cover the standard status, summary and capability variables that the server
@@ -103,6 +146,9 @@ Integration tests start in-process demo servers on free loopback ports; GUI test
 - Data-change filters and intervals are requests: the server decides whether a deadband is honoured and which
   interval it uses. Filters are fixed for the lifetime of a subscription; intervals and the monitoring mode can
   be changed while it runs. The demo server accepts filters but does not implement deadband suppression.
+- The Live monitor's trend is a view of the notifications that tab received, not a second subscription or a
+  query: the x axis is the client's receive time, non-numeric values are counted instead of plotted, and the
+  buffer follows *Keep rows* (5 000 points at most) and names how many older points it dropped.
 - The functional suite covers one session, one browse root and one variable.
 - Writes and method calls are single-target, opt-in and never repeated; no batch write, restore-all,
   scan or stress mode.

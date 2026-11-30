@@ -54,6 +54,7 @@ from .browse import (
     resolve_browse_names,
     to_node_id,
 )
+from .method_support import MetadataUnavailable, read_method_arguments
 from .ua_names import node_class_name
 
 _logger = logging.getLogger(__name__)
@@ -447,6 +448,43 @@ class AddressSpaceDownloader:
                 if (node_id, spec.name) in results
             }
             apply_attributes_to_record(record, attributes, namespace_uri_of=self._namespace_index.get)
+
+        await self._read_method_arguments()
+
+    async def _read_method_arguments(self) -> None:
+        """Pass 4: the ``InputArguments`` of every Method, for signature comparison.
+
+        Only when the download asks for device attributes (the comparison's
+        ``device`` tolerance is the only consumer). A method whose arguments cannot
+        be read is recorded as unavailable rather than as an empty signature, so a
+        comparison never mistakes "unreadable" for "takes no arguments".
+        """
+        if not self._config.include_device_attributes:
+            return
+        method_ids = [
+            node_id
+            for node_id, record in self._snapshot.nodes.items()
+            if record.node_class == "Method"
+        ]
+        if not method_ids:
+            return
+        self._emit(
+            TraversalProgress(
+                phase="method arguments",
+                message="Reading method signatures",
+                nodes_collected=len(method_ids),
+            )
+        )
+        for node_id in method_ids:
+            record = self._snapshot.nodes[node_id]
+            try:
+                record.method_arguments = await read_method_arguments(self._session, node_id)
+            except asyncio.CancelledError:
+                raise
+            except MetadataUnavailable as exc:
+                record.unavailable["InputArguments"] = str(exc)
+            except Exception as exc:  # defensive: a broken method must not abort the download
+                record.unavailable["InputArguments"] = f"{type(exc).__name__}: {exc}"
 
     async def _resolve_names(self) -> None:
         """Resolve DataType, TypeDefinition and reference-type BrowseNames."""

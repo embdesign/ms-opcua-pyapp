@@ -22,6 +22,7 @@ from opcua_explorer.opcua.security import (
     select_endpoint,
     summarize_certificate,
     token_type_names,
+    unsupported_policy_note,
 )
 from tests.support import make_certificate_der, sha256_of
 
@@ -168,3 +169,29 @@ def test_select_endpoint_prefers_highest_security_level() -> None:
         _endpoint(BASIC256SHA256_URI, "SignAndEncrypt", 80),
     ]
     assert select_endpoint(endpoints, BASIC256SHA256_URI, "SignAndEncrypt").security_level == 80
+
+
+ECC_NIST_P256_URI = "http://opcfoundation.org/UA/SecurityPolicy#ECC_nistP256"
+
+
+def test_part6_ecc_policies_are_named_instead_of_unknown() -> None:
+    note = unsupported_policy_note(ECC_NIST_P256_URI)
+    assert note is not None
+    assert "ECC_nistP256" in note and "Part 6 ECC" in note
+    assert "asyncua 2.1.0" in note
+    assert unsupported_policy_note("ECC_brainpoolP384r1") is not None
+    assert unsupported_policy_note(BASIC256SHA256_URI) is None
+    assert unsupported_policy_note("not a policy") is None
+    assert unsupported_policy_note(None) is None
+
+
+def test_an_ecc_only_server_is_explained_not_just_unknown() -> None:
+    endpoints = [_endpoint(ECC_NIST_P256_URI, "SignAndEncrypt", 80)]
+
+    with pytest.raises(EndpointNotAdvertisedError) as excinfo:
+        select_endpoint(endpoints, BASIC256SHA256_URI, "SignAndEncrypt")
+
+    message = str(excinfo.value)
+    assert "ECC_nistP256" in message
+    assert "asyncua 2.1.0" in message
+    assert "No automatic fallback to a weaker configuration was performed" in message

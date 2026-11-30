@@ -12,7 +12,13 @@ sent. ``docs/architecture.md`` §11 describes the rules it implements.
 
 from __future__ import annotations
 
-from .models import ConnectionInfo, DiscoveryResult, TestConfig
+from .models import (
+    CONDITION_ACTION_METHODS,
+    ConnectionInfo,
+    DiscoveryResult,
+    TestConfig,
+    condition_action_label,
+)
 
 #: Shown before any write or method call, and repeated in the confirmation dialog.
 EQUIPMENT_WARNING = (
@@ -192,24 +198,169 @@ def node_delete_confirmation(*, endpoint_url: str, node_id: str) -> str:
     )
 
 
-def acknowledge_condition_confirmation(
-    *, endpoint_url: str, condition_node_id: str, event_id: str, comment: str
+def file_upload_confirmation(
+    *,
+    endpoint_url: str,
+    node_id: str,
+    file_name: str,
+    size: int,
 ) -> str:
-    """Confirmation body for one condition acknowledgement (Acknowledge method)."""
+    """Confirmation body for replacing one device file (``FileType`` upload).
+
+    A download needs no dialog (it stores nothing on the device); this text is
+    only shown before bytes are written, and it never claims that the read-back
+    proves the device kept or uses the file.
+    """
+    return "\n".join(
+        [
+            f"Endpoint: {endpoint_url}",
+            "",
+            "The content of one device file object will be replaced with a local file:",
+            f"  WRITE  {node_id}  <-  {file_name} ({size} byte(s))",
+            "",
+            "The object is opened with Write | EraseExisting, so the previous content is gone once the first "
+            "chunk is accepted. Each chunk is one method call, sent exactly once; there is no retry, no resume "
+            "and no undo, and a cancelled transfer leaves whatever the device already accepted. A prefix is "
+            "read back afterwards as evidence - not as proof that the device kept the file or that it will use "
+            "it.",
+            "",
+            EQUIPMENT_WARNING,
+        ]
+    )
+
+
+def history_update_confirmation(
+    *,
+    endpoint_url: str,
+    action: str,
+    node_id: str,
+    count: int = 0,
+    entries_preview: str = "",
+    start: str = "",
+    end: str = "",
+) -> str:
+    """Confirmation body for one ``HistoryUpdate`` from the History tab or CLI.
+
+    A history update is not a Write: it changes what the server's historian
+    stores. The text says so, names the exact node/range/values, and never
+    promises that a read-back proves persistence.
+    """
+    action_key = str(action or "").strip().lower()
+    if action_key == "delete":
+        operation = f"DELETE the stored values of {node_id} between {start or '(open)'} and {end or '(open)'}"
+    elif action_key == "replace":
+        operation = f"REPLACE {count} stored value(s) of {node_id}"
+    else:
+        operation = f"INSERT {count} stored value(s) into {node_id}"
+    lines = [
+        f"Endpoint: {endpoint_url}",
+        "",
+        "Exactly one HistoryUpdate request will be sent:",
+        f"  {operation}",
+    ]
+    if entries_preview:
+        lines.append(f"  Values: {entries_preview}")
+    lines.extend(
+        [
+            "",
+            "This writes into the server's history store, not the variable's live value: it does not change "
+            "what the device currently reports. The values were parsed with the server's DataType/ValueRank "
+            "and are sent once, never retried. There is no undo. Servers usually allow history updates only "
+            "for privileged users, so a refusal is reported with its StatusCode. A read-back afterwards "
+            "reports which requested timestamps are present; it is evidence, not proof that the historian "
+            "kept them.",
+            "",
+            EQUIPMENT_WARNING,
+        ]
+    )
+    return "\n".join(lines)
+
+
+def condition_state_text() -> str:
+    """What the alarm summary's state read does and does not do."""
+    return (
+        "The alarm summary reads each condition object's own AckedState, ConfirmedState, EnabledState and "
+        "Retain variables once, when you ask for it. Nothing is inferred from an event, no state is tracked "
+        "between reads, and no method is called: an acknowledgement is still a separate, confirmed action. A "
+        "state the condition does not expose is shown as not exposed, never as False."
+    )
+
+
+#: What each condition method does to the condition, in the operator's words. One
+#: definition, because the GUI dialog, the CLI note and the report line all say it.
+_CONDITION_ACTION_CONSEQUENCES = {
+    "acknowledge": (
+        "This acknowledges one condition event. It does not write a variable, does not confirm or "
+        "re-enable the condition and is never retried; the server decides whether the acknowledgement "
+        "is accepted."
+    ),
+    "confirm": (
+        "This confirms one condition event. Confirming is not an acknowledgement and does not clear the "
+        "condition; a server refuses Confirm for an event that was not acknowledged first. The call is "
+        "never retried."
+    ),
+    "enable": (
+        "This re-enables a disabled condition, so the server may report its events for it again. It "
+        "acknowledges and confirms nothing, and the call is never retried."
+    ),
+    "disable": (
+        "This disables the condition: the server stops reporting its events, and the condition itself "
+        "still exists. Re-enabling it is a separate Enable call. The call is never retried."
+    ),
+    "comment": (
+        "This adds one comment to the condition. It changes no condition state - nothing is "
+        "acknowledged, confirmed, enabled or disabled - and the call is never retried."
+    ),
+}
+
+#: What a completed call proves, per action. Used by the Events tab report line and
+#: by ``opcua-events`` so a success is never described as more than it is.
+_CONDITION_ACTION_RESULTS = {
+    "acknowledge": "no Confirm/Enable call was made and the acknowledgement is not proof the condition cleared",
+    "confirm": "confirming is not proof the condition cleared",
+    "enable": "the server decides whether the condition reports its events again",
+    "disable": "the condition still exists and reports no events until it is enabled again",
+    "comment": "a comment changes no condition state",
+}
+
+
+def condition_action_confirmation(
+    *,
+    action: str,
+    endpoint_url: str,
+    condition_node_id: str,
+    event_id: str,
+    comment: str,
+) -> str:
+    """Confirmation body for one condition method call (Acknowledge/Confirm/Enable/Disable/AddComment)."""
+    method = CONDITION_ACTION_METHODS.get(str(action), str(action))
+    consequence = _CONDITION_ACTION_CONSEQUENCES.get(
+        str(action), "This calls one condition method once and is never retried."
+    )
     return "\n".join(
         [
             f"Endpoint: {endpoint_url}",
             "",
             "One method call will be sent exactly once:",
-            f"  CALL Acknowledge on {condition_node_id}",
+            f"  CALL {method} on {condition_node_id}",
             f"  EventId: {event_id}",
             f"  Comment: {comment or '(empty)'}",
             "",
-            "This acknowledges one condition event. It does not write a variable, does not confirm the "
-            "condition and is never retried; the server decides whether the acknowledgement is accepted.",
+            consequence,
             "",
             EQUIPMENT_WARNING,
         ]
+    )
+
+
+def condition_action_result_text(
+    *, action: str, condition_node_id: str, event_id: str
+) -> str:
+    """One report line describing what a completed condition method call did and did not do."""
+    label = condition_action_label(action)
+    result = _CONDITION_ACTION_RESULTS.get(str(action), "the server decides the effect")
+    return (
+        f"{label} on {condition_node_id} was sent once (EventId {event_id}); {result}."
     )
 
 
@@ -225,6 +376,77 @@ def condition_refresh_text(*, subscription_id: int | None, object_node_id: str) 
         "written, acknowledged, confirmed or reset, no condition is cleared and the call is sent once "
         "without a retry. The server's RefreshStart/RefreshEnd events are the only evidence it arrived."
     )
+
+
+def client_certificate_confirmation(
+    *,
+    mode: str,
+    common_name: str,
+    application_uri: str,
+    validity_days: int,
+    key_size: int,
+    files: list[str],
+) -> str:
+    """Confirmation body for creating one local client certificate or signing request."""
+    is_request = mode == "csr"
+    lines = [
+        "These files will be written on this computer:",
+        *[f"  {path}" for path in files],
+        "",
+        f"Subject: CN={common_name}",
+        f"Application URI (subjectAltName): {application_uri}",
+        f"Key: RSA {key_size} bit, written unencrypted as PEM with file mode 600",
+    ]
+    if is_request:
+        lines.append("Validity: decided by the CA that issues from this request, not by this client.")
+    else:
+        lines.append(f"Validity: {validity_days} day(s) from today (self-signed, no CA).")
+    lines.extend(
+        [
+            "",
+            "Nothing is sent to a server, nothing is installed and no certificate is trusted: this only "
+            "creates local files. The private key is unencrypted, so treat it like a password.",
+        ]
+    )
+    if is_request:
+        lines.append(
+            "Send the .csr file to the CA; this client cannot issue a certificate and does not "
+            "pretend the request is one."
+        )
+    else:
+        lines.append(
+            "A self-signed certificate is only accepted by servers whose administrators trust it, so hand "
+            "the certificate (or its SHA-256) to the server's operator."
+        )
+    return "\n".join(lines)
+
+
+def client_certificate_warning(
+    *,
+    endpoint_url: str,
+    subject: str,
+    not_after: str | None,
+    problems: list[str],
+) -> str:
+    """Confirmation body shown when the selected client certificate has local problems.
+
+    Nothing is changed by connecting: the operator is only told what was found on
+    this computer before the server refuses the certificate.
+    """
+    lines = [f"Endpoint: {endpoint_url}", "", f"Client certificate: {subject or '(unparsed)'}"]
+    if not_after:
+        lines.append(f"Valid until: {not_after}")
+    lines.append("")
+    lines.extend(f"- {problem}" for problem in problems)
+    lines.extend(
+        [
+            "",
+            "These are local findings; the server has not been contacted yet. Continue anyway? The "
+            "certificate is sent unchanged, nothing is trusted or replaced, and the server's own answer "
+            "(usually a Bad StatusCode) is reported if it refuses it.",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def connection_diagnostics_text(

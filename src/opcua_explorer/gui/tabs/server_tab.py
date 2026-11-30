@@ -2,18 +2,23 @@
 
 One batched Read per refresh. Nothing is written, no method is called and no
 subscription is created; the monitored-item rows are this client's own view of
-its live monitor, not a server-side ``GetMonitoredItems`` answer.
+its live monitor, not a server-side ``GetMonitoredItems`` answer. The snapshot of
+that one read can be written out as the versioned JSON document the
+``opcua-status`` command prints, so a commissioning record does not have to be
+copied cell by cell.
 """
 
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -25,12 +30,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...exporters.status_log import write_status_log
 from ...formatting import format_duration
 from ...models import ServerStatusSnapshot
 from ...opcua.client_service import OpcUaService
 from ...opcua.server_diagnostics import SERVER_COUNTER_NODES, SERVER_LIMIT_NODES
 from ..async_runner import AsyncRunner
 from ..tab_notice import TabNotice
+from ..table_clipboard import install_copy_support
 from ..theme import ERROR, mono_font
 from .base import SessionTab
 
@@ -79,9 +86,17 @@ class ServerTab(SessionTab):
         self.refresh_btn = QPushButton("Refresh")
         self.refresh_btn.setObjectName("primary")
         self.refresh_btn.clicked.connect(self._on_refresh)
+        self.export_btn = QPushButton("Export snapshot…")
+        self.export_btn.setToolTip(
+            "Write this read-only snapshot as the versioned JSON document opcua-status prints; "
+            "nothing is re-read from the server."
+        )
+        self.export_btn.clicked.connect(self._on_export_snapshot)
+        self.export_btn.setEnabled(False)
         self.last_label = QLabel("Not read yet.")
         self.last_label.setObjectName("hintLabel")
         controls.addWidget(self.refresh_btn)
+        controls.addWidget(self.export_btn)
         controls.addSpacing(12)
         controls.addWidget(self.last_label, 1)
         layout.addLayout(controls)
@@ -97,6 +112,8 @@ class ServerTab(SessionTab):
         self.values_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.values_table.setAlternatingRowColors(True)
         self.values_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.values_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        install_copy_support(self.values_table, on_copied=self._on_table_copied)
         header = self.values_table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
@@ -117,6 +134,8 @@ class ServerTab(SessionTab):
         self.monitor_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.monitor_table.setAlternatingRowColors(True)
         self.monitor_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.monitor_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        install_copy_support(self.monitor_table, on_copied=self._on_table_copied)
         self.monitor_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.monitor_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.monitor_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
@@ -215,6 +234,8 @@ class ServerTab(SessionTab):
         self._fill_monitor(snapshot)
         self.last_label.setText(f"Read at {snapshot.received_at.astimezone().strftime('%H:%M:%S')}.")
         self._set_status(snapshot.summary_text())
+        # The snapshot decides what can be exported, so the controls follow the fill.
+        self._update_controls()
 
     @staticmethod
     def _row(
@@ -255,9 +276,54 @@ class ServerTab(SessionTab):
                 table.setItem(row, column, item)
 
     # -- controls ----------------------------------------------------------
+    def _on_export_snapshot(self) -> None:
+        """Write the snapshot this page shows; nothing is re-read from the server."""
+        snapshot = self._snapshot
+        if snapshot is None:
+            self._set_status("There is no server snapshot to export.", error=True)
+            return
+        path, _selected = QFileDialog.getSaveFileName(
+            self,
+            "Export server snapshot",
+            str(Path.home() / "opcua-status.json"),
+            "JSON document (*.json)",
+        )
+        if not path:
+            self._set_status("Exporting the server snapshot was cancelled.")
+            return
+        if not Path(path).suffix:
+            path += ".json"
+        self._set_status(f"Writing the server snapshot to {path}…")
+
+        def done(written: Any) -> None:
+            if self._closed:
+                return
+            self._set_status(
+                f"Exported the server snapshot to {written}; it is the result of that one read."
+            )
+
+        self._runner.submit_call(
+            write_status_log,
+            path,
+            snapshot,
+            on_done=done,
+            on_error=lambda message: self._set_status(
+                f"Exporting the server snapshot failed: {message}", error=True
+            ),
+        )
+
+    def _on_table_copied(self, rows: int, columns: int) -> None:
+        if rows:
+            self._set_status(
+                f"Copied {rows} row(s) × {columns} column(s) to the clipboard as tab-separated text."
+            )
+        else:
+            self._set_status("Nothing selected to copy.")
+
     def _update_controls(self) -> None:
         connected = self._connected
         self.refresh_btn.setEnabled(connected and not self._busy)
+        self.export_btn.setEnabled(not self._busy and self._snapshot is not None)
 
 
 

@@ -6,19 +6,22 @@ running operator sequences against an OPC UA server — with deliberate, explici
 Python 3.11+ · [asyncua 2.1.0](https://pypi.org/project/asyncua/) · PySide6 6.11.3 · managed with `uv` · native
 Windows and Linux, no Docker.
 
-> **Status — complete and maintained (2026-11-18)**
+> **Status — complete and maintained (2026-11-30)**
 > Implemented and tested: connection & security with automatic reconnect, multi-session window, a FindServers
 > directory lookup, address-space
 > browser and bounded download, JSON/CSV/NodeSet2 export with validation, headless NodeSet2 export
 > (`opcua-export`), live data-change monitoring with a merged view, live event subscriptions with a per-field
-> detail view, server status & diagnostics and history reads with a trend chart, functional tests with JSON/HTML reports,
-> guarded single-target write/method-call checks with explicit confirmation, an
+> detail view, stored-event reads and an on-demand alarm summary, server status & diagnostics, history reads with
+> a trend chart and one confirmed `HistoryUpdate`, a live trend of the selected monitored
+> node, functional tests with JSON/HTML reports, guarded single-target write/method-call checks with explicit
+> confirmation, an
 > interactive **Write & call** page (confirmed write with read-back and optional verified restore, confirmed method
 > call with the server's argument types),
 > connection profiles and versioned project files, a headless comparison of two address spaces
-> (`opcua-compare`, also available as a Compare tab and usable with saved JSON exports), and operator-written
+> (`opcua-compare`, also available as a Compare tab and usable with a saved JSON export or a NodeSet2 model
+> file), and operator-written
 > control sequences with a gate, dry run and run timeline (Sequences tab and `opcua-run-sequence`). The automated
-> suite has 796 tests (583 unit + 213 integration). See
+> suite has 1038 tests (761 unit + 277 integration). See
 > [Limitations](#10-limitations) for what is deliberately *not* claimed, [PLAN.md](PLAN.md) for the
 > delivered scope and [HANDOFF.md](HANDOFF.md) for maintenance guidance.
 
@@ -37,19 +40,18 @@ session's client.
 
 | Page | Capability |
 |---|---|
-| **Connection** | Enter an endpoint URL, **Find servers…** in a directory (FindServers on an LDS/GDS or any server, with an optional application-URI filter) and take an advertised URL, discover the server's advertised endpoints, choose policy + message security mode, authenticate anonymously / username-password / certificate, configure client certificate & key, configure timeouts, keep reconnecting when the link drops (on by default), connect/disconnect, read diagnostics; the last ten successfully used endpoints are offered in a picker that only fills the URL field |
-| **Server** | **ServerStatus** and **ServerDiagnostics**: state, current/start time, uptime, shutdown fields, the diagnostics-summary counters, ServerCapabilities limits this client depends on, and this session's live-monitor items (client view); one batched Read per **Refresh**, no write and no method call |
-| **Address space** | Lazy tree from Root/Objects or any NodeId with a **browse filter** (reference type, `Forward`/`Inverse`/`Both`, include subtypes, `NodeClassMask`), attributes panel with every standard attribute of the selected NodeClass (including **EventNotifier**, WriteMask/UserWriteMask, Historizing, MinimumSamplingInterval, IsAbstract/Symmetric/InverseName, DataTypeDefinition) and decoded bit-field names, references panel with direction, explicit value read with **IndexRange**, **MaxAge** and **TimestampsToReturn**, copy NodeId, a local **filter over the loaded rows** (hides rows of the browsed branches only, never browses), search inside a downloaded snapshot; rows of nodes in this session's live monitor are marked with **●** while the subscription runs and **○** when added but not subscribed (bold, session-local) |
-| **Live monitor** | One data-change subscription on NodeIds you add explicitly (also via **Monitor node** in the Address space tab); per-node table with the **latest value updated in place** (value, StatusCode, source timestamp, notification count) plus an append-only notification log; optional **DataChangeFilter** (trigger `Status`/`StatusValue`/`StatusValueTimestamp`, absolute or percent deadband), pause/clear, add/remove monitored items while running, configurable publishing/sampling intervals with **Apply intervals** on the live subscription, server-side **Reporting/Sampling/Disabled** monitoring mode, and bounded row retention |
-| **Events** | One event subscription on the source nodes you add explicitly (the Server object by default, any node with an `EventNotifier`, also via **Use browser selection**); fields come from the server's event type (`BaseEventType` or a custom type you name); bounded event log with received time, source, event type, severity and message, a per-field detail view for the selected event, server-side filtering (extra EventType
-fields and a minimum severity), add/remove sources while running, and a clear rejection report per source; condition events from a `ConditionType` subscription can be acknowledged with one confirmed `Acknowledge` method call (no `Confirm`/`Enable`, never retried), and **Refresh conditions** sends one `ConditionRefresh` call on the running subscription and reports whether the server's `RefreshStart`/`RefreshEnd` events arrived |
-| **History** | **HistoryRead** of one variable (also via **Use browser selection**): optional From/To range, a value cap, raw values or one aggregate (average/minimum/maximum/count with a processing interval), a table of source/server timestamps, StatusCode and value, and a **trend chart** of the numeric values with a hover readout; continuation points are followed up to a fixed cap and released, results are sorted oldest-first, and a node that does not historize is reported as such instead of as an error |
-| **Write & call** | Interactive single-target operations, each after a confirmation showing the exact endpoint, node, value or arguments: write one variable value (parsed with the server's DataType/ValueRank, sent once, read back and compared, with an optional *restore the previous value* that is one further verified write), write one **metadata attribute** (`DisplayName` or `Description`, read back and compared), call one method (the arguments come from the server's `InputArguments`, `Executable` is checked, the call is sent once and its output arguments are shown) and **node management**: create one `Object` or `Variable` below a parent (the server assigns the NodeId, the new node is read back) or delete one node (one `DeleteNodes`, verified by reading it again). **Read node** shows NodeClass, DataType, ValueRank, access level and the current value |
+| **Connection** | Enter an endpoint URL, **Find servers…** in a directory (FindServers on an LDS/GDS or any server, with an optional application-URI filter) and take an advertised URL, discover the server's advertised endpoints, choose policy + message security mode, authenticate anonymously / username-password / certificate, configure client certificate & key — or **create** one locally (**Create certificate…**: a self-signed certificate or a signing request, with this application URI as subjectAltName) and let **Connect** check the selected pair locally first (expired/not-yet-valid, missing application URI, key that does not belong) — configure timeouts, keep reconnecting when the link drops (on by default), connect/disconnect, read diagnostics; the last ten successfully used endpoints are offered in a picker that only fills the URL field; the **Advertised endpoints** table copies the selected row with **Ctrl+C** and all rows from its context menu |
+| **Server** | **ServerStatus** and **ServerDiagnostics**: state, current/start time, uptime, shutdown fields, the diagnostics-summary counters, ServerCapabilities limits this client depends on, and this session's live-monitor items (client view); one batched Read per **Refresh**, no write and no method call; **Ctrl+C** copies the selected rows of either table as tab-separated text (context menu: *Copy all rows*); **Export snapshot…** writes that read as the versioned JSON document `opcua-status` prints |
+| **Address space** | Lazy tree from Root/Objects or any NodeId with a **browse filter** (reference type, `Forward`/`Inverse`/`Both`, include subtypes, `NodeClassMask`), attributes panel with every standard attribute of the selected NodeClass (including **EventNotifier**, WriteMask/UserWriteMask, Historizing, MinimumSamplingInterval, IsAbstract/Symmetric/InverseName, DataTypeDefinition) and decoded bit-field names, references panel with direction, explicit value read with **IndexRange**, **MaxAge** and **TimestampsToReturn**, the variable's own **EngineeringUnits** and **EURange** properties (units and value range, read on selection), copy NodeId, **Ctrl+C copies the selected attributes or reference rows as tab-separated text** (context menu: *Copy all rows*), a local **filter over the loaded rows** (hides rows of the browsed branches only, never browses), search inside a downloaded snapshot; rows of nodes in this session's live monitor are marked with **●** while the subscription runs and **○** when added but not subscribed (bold, session-local) |
+| **Live monitor** | One data-change subscription on NodeIds you add explicitly (also via **Monitor node** in the Address space tab); per-node table with the **latest value updated in place** (value, StatusCode, source timestamp, notification count) plus an append-only notification log and a **trend chart of the selected node** (the numbers it received, on the client's receive-time axis — non-numeric values are counted, the buffer follows *Keep rows* and says how many older points are not drawn); optional **DataChangeFilter** (trigger `Status`/`StatusValue`/`StatusValueTimestamp`, absolute or percent deadband), pause/clear, add/remove monitored items while running, configurable publishing/sampling intervals with **Apply intervals** on the live subscription, server-side **Reporting/Sampling/Disabled** monitoring mode, bounded row retention, and **Export log…** (the rows the table holds, as a versioned JSON document or CSV — no second read) |
+| **Events** | One event subscription on the source nodes you add explicitly (the Server object by default, any node with an `EventNotifier`, also via **Use browser selection**); fields come from the server's event type (`BaseEventType` or a custom type you name); bounded event log with received time, source, event type, severity and message, a per-field detail view for the selected event, server-side filtering (extra EventType fields and a minimum severity), add/remove sources while running, and a clear rejection report per source; condition events from a `ConditionType` subscription can be sent to the condition's own methods — **Acknowledge…**, **Confirm…**, **Enable…**, **Disable…** and **Add comment…** — each one operator-confirmed method call on that event's EventId, sent once and never retried; **Refresh conditions** sends one `ConditionRefresh` call on the running subscription and reports whether the server's `RefreshStart`/`RefreshEnd` events arrived; **Event history ▸ Read stored events** performs one bounded `ReadEventDetails` on one source and marks those rows as *stored*; **Read states** fills the **Alarm summary** table by reading each seen condition object's own `AckedState`, `ConfirmedState`, `EnabledState` and `Retain` on demand (nothing inferred from an event, missing states shown as not exposed); **Export log…** writes the event rows the table holds as a versioned JSON document or CSV |
+| **History** | **HistoryRead** of one variable (also via **Use browser selection**): optional From/To range, a value cap, raw values or one aggregate (average/minimum/maximum/count with a processing interval), a table of source/server timestamps, StatusCode and value, and a **trend chart** of the numeric values with a hover readout; continuation points are followed up to a fixed cap and released, results are sorted oldest-first, and a node that does not historize is reported as such instead of as an error. **Update history ▸** sends one confirmed `HistoryUpdate` on the same node — insert or replace `ISO=VALUE` entries, or delete the From/To range — after a type preview and a confirmation, then reads the affected range back and states which requested timestamps are present. **Export values…** writes the values of that one read as a versioned JSON document or CSV — the same two outputs `opcua-history` prints, never a second read |
+| **Write & call** | Interactive single-target operations, each after a confirmation showing the exact endpoint, node, value or arguments: write one variable value (parsed with the server's DataType/ValueRank, sent once, read back and compared, with an optional *restore the previous value* that is one further verified write), write one **metadata attribute** (`DisplayName` or `Description`, read back and compared), call one method (the arguments come from the server's `InputArguments`, `Executable` is checked, the call is sent once and its output arguments are shown) and **node management**: create one `Object` or `Variable` below a parent (the server assigns the NodeId, the new node is read back) or delete one node (one `DeleteNodes`, verified by reading it again). **Read node** shows NodeClass, DataType, ValueRank, access level and the current value. **Device file**: read one `FileType` object into a local file, or replace it with a local file — the write is one confirmed, bounded, chunked transfer (`Open`/`Write`/`Close`, sent once per chunk, never retried) followed by a read-back of a bounded prefix as evidence; a read stores nothing on the device and asks for no confirmation |
 | **Tests** | Functional checks (discovery, session/identity, namespaces, browsing, attributes, value reads with StatusCodes, subscription creation and monitored-item notifications, bounded latency, opt-in connection recovery) plus optional **guarded** single-target write and method-call checks behind an explicit confirmation; JSON and HTML reports |
 | **Sequences** | Run an operator-written sequence document (`*.opcua-sequence.json`): `preconditions` that run before anything else (typically `assert` / verification checks; an `optional` `ensure` may set a prerequisite and therefore writes), an optional gate (acquire / keepalive / release) and a body of `write`, `expect`, `assert`, `ensure`, `call`, `delay`, `wait_until`; inputs via `${name}`; **Dry run** resolves every target, DataType and method signature and sends nothing; **Run** sends each step once, reads values back where the document asks, and reports the gate release |
 | **Export** | Download whole address space or a subtree with namespace filter, depth/node budget, request concurrency and batch size, progress and cancellation; explicit content switches for variable values and node descriptions; an **Export coverage** panel that states what the snapshot contains, what it never contains (details-panel-only attributes) and what each format can carry; write JSON, CSV or NodeSet2 XML (with dependency closure, missing-dependency report and optional XSD validation) |
 | **Logs & reports** | Live log with secret redaction, save/copy, operational summaries and written report paths |
-| **Compare** | Structural comparison of two sessions, or of a session and a saved JSON export: pick reference and candidate, download the live side(s) with one scope, then review differences (missing / extra / changed / not comparable) with a filter and a per-node attribute detail; export the JSON or HTML report. The tolerance ladder is `functional` → `strict` (display text) → `device` (+ write masks, historizing, sampling interval, permissions — the download reads them too), and the result states when reference edges outside the downloaded nodes could not be compared |
+| **Compare** | Structural comparison of two sessions, or of a session and a saved file — a JSON export or a **NodeSet2 model file** published by the device vendor: pick reference and candidate, download the live side(s) with one scope, then review differences (missing / extra / changed / not comparable) with a filter and a per-node attribute detail; export the JSON or HTML report. The tolerance ladder is `functional` → `strict` (display text) → `device` (+ write masks, historizing, sampling interval, permissions, a field-by-field `DataTypeDefinition` comparison and a field-by-field method-signature comparison — the download reads them too; a NodeSet2 side has none, which the result states), and the result states when reference edges outside the downloaded nodes could not be compared |
 
 **File → Save project… / Open project…** stores and restores every session's configuration and editor state in
 one versioned JSON file — never credentials.
@@ -104,7 +106,8 @@ pip install -e .
 opcua-explorer
 ```
 
-Pinned runtime dependencies (`pyproject.toml`): `asyncua==2.1.0`, `PySide6==6.11.3`; `uv.lock` pins the full
+Pinned runtime dependencies (`pyproject.toml`): `asyncua==2.1.0`, `PySide6==6.11.3`, `cryptography==50.0.2` (client-certificate
+creation, see [Creating a client certificate](#5a-creating-a-client-certificate)); `uv.lock` pins the full
 resolved set. The asyncua API used by this project was verified against the installed package — see
 [docs/api-verification.md](docs/api-verification.md).
 
@@ -141,7 +144,10 @@ uv run opcua-explorer
 ```
 
 1. **Connection** tab: endpoint `opc.tcp://127.0.0.1:4840` → **Discover endpoints**. The table lists what the
-   server actually advertises (security policy, mode, identity tokens, certificate fingerprint).
+   server actually advertises (security policy, mode, identity tokens, certificate fingerprint). The table is the
+   answer of that button only: pressing it withdraws the previous rows while the new endpoint is asked, and a
+   discovery that fails leaves an empty table whose hint names the URL it tried instead of another server's
+   endpoints.
    **Find servers…** asks a discovery endpoint which applications it knows (the demo server lists itself); select
    an entry and **Use selected URL** to put its advertised endpoint into the URL field. It is a plain FindServers
    call on a temporary unencrypted channel — no session and no certificate decision.
@@ -153,7 +159,13 @@ uv run opcua-explorer
    attributes (NodeId, namespace URI, DataType with resolved name, ValueRank, AccessLevel, …), its references
    with direction, and — on the *Value* sub-tab — an explicit **Read value** with optional **IndexRange** (e.g.
    `1:3`), **MaxAge** (`0` lets the server answer from a cache) and **TimestampsToReturn**
-   (`Source`/`Server`/`Both`/`Neither`). The **References** row above the tree filters a browse by reference type
+   (`Source`/`Server`/`Both`/`Neither`). The variable's own **EngineeringUnits** and **EURange** properties are
+   read with its details and shown as one *Engineering:* line under the value (for `Temperature`:
+   `Engineering: °C · range -40 … 120`); a node that exposes neither shows no line, nothing is inferred, and the
+   same two facts appear as rows in the attributes table. Selecting rows in the **Attributes** or **References**
+   table and pressing **Ctrl+C** copies them, headers included, as tab-separated text for a spreadsheet or a
+   ticket; the table's context menu also offers *Copy all rows*.
+   The **References** row above the tree filters a browse by reference type
    (`Organizes`, `HasComponent`, all references), direction and `NodeClassMask`; **Apply filter** reloads the current
    root with it. Rows of nodes in the live monitor
    are shown bold and prefixed with **●** while the subscription runs, or **○** when they are added but not yet
@@ -162,7 +174,10 @@ uv run opcua-explorer
    publishing/sampling interval and press **Start monitoring**. Optionally choose a **Trigger** and an absolute or
    percent **Deadband** before starting; the filter is sent as a `DataChangeFilter` and the server applies it. The
    left table keeps **one row per node and overwrites it with the latest value, StatusCode, source timestamp and
-   notification count**; the right table is an append-only notification log. Select a monitored item or a log row
+   notification count**; the right table is an append-only notification log. Select a monitored item and the
+   **trend chart** under the item table draws the numbers that item produced, in arrival order on the client's
+   receive-time axis (non-numeric values are counted in the caption, older points beyond *Keep rows* are named as
+   not drawn). Select a monitored item or a log row
    to see the full payload. **Add node** subscribes further nodes into the same subscription while it runs,
    **Pause** freezes the log but keeps the latest values updating, **Apply intervals** modifies the running
    subscription (`ModifySubscription`/`ModifyMonitoredItems`, the server may revise), and **Server mode** applies
@@ -173,8 +188,10 @@ uv run opcua-explorer
    The **Events** tab is the corresponding page for event notifications: start the demo server with
    `uv run opcua-demo-server --event-interval 1`, add the Server object (`i=2253`) and press **Start events**;
    select a row to see every field the server published. With an event type such as `ConditionType` (`i=2782`) the
-   selected condition event can be acknowledged: **Acknowledge condition…** asks for an optional comment, shows the
-   exact target and EventId, and sends one `Acknowledge` method call after confirmation. **Refresh conditions**
+   selected condition event can be sent to the condition's own methods: **Acknowledge…**, **Confirm…**,
+   **Enable…**, **Disable…** and **Add comment…** each ask for an optional comment (AddComment needs one), show
+   the exact target and EventId, and send exactly that one method call after confirmation — never a second one
+   and never a retry. **Refresh conditions**
    asks the server once to publish the conditions it already retains for the running subscription
    (`ConditionRefresh`, no dialog because it stores and changes nothing); the server's `RefreshStart`/
    `RefreshEnd` events appear in the log as the evidence that the request arrived.
@@ -219,7 +236,9 @@ uv run opcua-explorer
    Both address spaces are downloaded again with one scope; the table lists every difference (missing / extra /
    changed / not comparable) and the selected row shows its attribute detail. Use *Show* or the filter field to
    narrow the list, then **Export HTML report…** or **Export JSON…**. If the old device is already gone, pick
-   *Saved JSON export…* for that side and select a document previously written with **Export JSON…**.
+   *Saved JSON or NodeSet2 file…* for that side and select a document written with **Export JSON…** — or the
+   **NodeSet2 model file** the device vendor publishes, which answers the other useful question: does the device
+   implement the model it claims?
 
 ### Saving and reopening your work
 
@@ -250,6 +269,8 @@ Start with `--no-username` to disable username authentication.
 * **No silent downgrade.** The policy/mode pair you select must be advertised by the server. If it is not, the
   connection fails with the list of advertised combinations. Discovery always uses `SecurityPolicy#None`
   because `GetEndpoints` is a channel-level service; the session itself then uses exactly the chosen endpoint.
+  For the same reason **Discover endpoints never needs a client certificate, a key or an identity** — only
+  **Connect** with a secure policy pair does, so a secure row can be inspected before the certificate exists.
 * **Explicit certificate approval.** For a secure endpoint the server certificate is parsed locally and its
   SHA-256 fingerprint is shown. Nothing connects until you tick "I verified this fingerprint out-of-band".
   Approved fingerprints are stored in the trust store; a **changed** certificate triggers a new review.
@@ -270,7 +291,18 @@ Start with `--no-username` to disable username authentication.
 
 Trust store location: `%APPDATA%\opcua-explorer\trusted_server_certificates.json` on Windows,
 `~/.config/opcua-explorer/trusted_server_certificates.json` on Linux. It is managed in the GUI via
-**Trusted certificates…**.
+**Trusted certificates…**, which lists the approved fingerprints and, in the same window, the **CA anchors**
+and **CRLs** you import.
+
+* **A chain report, not a trust shortcut.** When a certificate is reviewed, the dialog also states whether it
+  chains to a CA anchor (a certificate you imported, never accepted as a server certificate itself) and what the
+  loaded CRLs say about it — revoking, refusing to use an expired or wrongly signed list, and treating a missing
+  CRL as *unknown*. The fingerprint approval stays the only way in; OCSP is not implemented because it needs a
+  network call to a responder.
+* **Part 6 ECC is not available in this build.** asyncua 2.1.0 implements `None`, `Basic128Rsa15`, `Basic256`,
+  `Basic256Sha256`, `Aes128_Sha256_RsaOaep` and `Aes256_Sha256_RsaPss`. An endpoint that only offers
+  `SecurityPolicy#ECC_*` is named with that reason (and `--policy ECC_nistP256` is refused the same way) instead
+  of failing as an unknown policy; the client does not implement the secure channel itself.
 
 ### Optional: try a secure connection
 
@@ -299,8 +331,29 @@ uv run opcua-demo-server --cert server.der --key server.pem
 The server then advertises only `Basic256Sha256 / SignAndEncrypt`. To connect you also need a **client**
 certificate whose subjectAltName contains the application URI shown in the Connection tab
 (`urn:<hostname>:OPCUAExplorer:Client`) — see [docs/troubleshooting.md](docs/troubleshooting.md).
-Generate it the same way with that URI and pass the `.der`/`.pem` files in the *Client certificate & private key*
-group.
+
+### 5a. Creating a client certificate
+
+You do not need a CA to start: **Client certificate && private key → Create certificate…** writes the two files
+below the folder you choose, with the application URI as a `subjectAltName` URI (asyncua rejects a certificate
+without it):
+
+* **Self-signed certificate** — a `*-client-cert.pem` plus its `*-client-key.pem`. Hand the certificate (or its
+  SHA-256, which the tab shows) to the server's operator and add it to that server's trust list; a server that has
+  not been told about it will reject it.
+* **Certificate signing request (CSR)** — a `*-client.csr.pem` plus the same kind of key, for a CA or GDS that
+  issues certificates for your application. The client cannot issue one and does not pretend the request is one.
+
+The dialog names the exact files, the key size, the validity and what is *not* done: nothing is installed on a
+server, nothing is trusted, no certificate is approved and no connection is opened. The private key is written
+unencrypted as PKCS#8 PEM with file mode `600`, so treat it like a password; the tab states that before it writes.
+An existing file is never replaced — choose another name or folder (the CLI has an explicit `--overwrite`).
+The same operation is available headlessly:
+
+```bash
+opcua-certificate --application-uri urn:example:opcua:client --common-name line1-client \
+                  --output-dir ~/certs [--mode csr] [--validity-days 365] [--key-size 2048] [--json]
+```
 
 ## 6. Project layout
 
@@ -315,9 +368,11 @@ src/opcua_explorer/
 ├── logging_setup.py      log bus + mandatory secret redaction
 ├── reporting.py          JSON and self-contained HTML test reports
 ├── compare.py            structural comparison of two address-space snapshots (Qt/asyncua-free)
+├── certificate_creation.py  local client certificate / signing request (pure, no Qt/asyncua)
 ├── sequence_document.py  read/validate *.opcua-sequence.json (Qt/asyncua-free)
 ├── cli.py                opcua-export: headless NodeSet2 export (Qt-free, same services as the GUI)
 ├── cli_compare.py        opcua-compare: headless comparison of two servers (Qt-free)
+├── cli_certificate.py    opcua-certificate: headless client certificate / CSR creation (Qt-free)
 ├── cli_sequence.py       opcua-run-sequence: headless run of a sequence document (Qt-free)
 ├── opcua/
 │   ├── ua_names.py       shared NodeClass / StatusCode / VariantType names
@@ -345,14 +400,14 @@ src/opcua_explorer/
 │   ├── session_setup.py    discovery, client construction, security/identity, namespaces
 │   ├── history_service.py  read-only HistoryRead: raw + aggregate, continuation points, decoding
 │   └── client_service.py the only owner of an asyncua Client
-├── trend.py              numeric trend series and text sparkline (pure, no Qt)
-├── exporters/            json_exporter.py, csv_exporter.py, json_loader.py
+├── trend.py              numeric trend series for history and live values, text sparkline (pure, no Qt)
+├── exporters/            json_exporter.py, csv_exporter.py, json_loader.py, observation_log.py
 ├── gui/
 │   ├── app.py            entry point and orderly Qt/asyncio shutdown
 │   ├── main_window.py    window shell: session tabs, menus, status bar, shared tabs
 │   ├── session_workspace.py  one session: its service and ten pages, in workflow order
 │   ├── async_runner.py   the only bridge between Qt and asyncio
-│   ├── trend_chart.py    trend widget for one history result
+│   ├── trend_chart.py    trend widget for one numeric series (history or live)
 │   └── tabs/             connection (+ connection_dialogs, server_directory_dialog), browser, export, monitor, events, server, history, write, tests, sequences, logs, unified monitor, compare
 └── demo/demo_server.py   local demo server with a graph-shaped model
 tests/unit, tests/integration
@@ -522,6 +577,9 @@ uv run opcua-compare --reference opc.tcp://old-device:4840 --candidate opc.tcp:/
 
 # The old device is already gone: compare its saved JSON export with the new one live
 uv run opcua-compare --reference-file old-device.json --candidate opc.tcp://new-device:4840
+
+# Does the device implement the model its vendor published? (no session needed for the model)
+uv run opcua-compare --reference-file device-v2.NodeSet2.xml --candidate opc.tcp://device:4840
 ```
 
 The first server is the baseline. Differences are reported in four buckets — *missing on the candidate*,
@@ -529,19 +587,21 @@ The first server is the baseline. Differences are reported in four buckets — *
 differences. Exit code **3 means “compared, differences found”**, which makes the command usable as a CI gate.
 The same comparison is available in the GUI as the shared **Compare** tab, which writes the same reports.
 
-**Each side is either a live endpoint or a saved JSON export.** `--reference-file` / `--candidate-file` read a
-document written by the Export tab (*Export JSON…*) or by `opcua-export`'s JSON writer; a side that comes from a
-document is not downloaded and needs no connection, and two documents compare completely offline. A truncated
-export is reported as such: the document keeps the `limits_hit` flags of its download, so the comparison warns
-that one side was cut short instead of reporting the missing nodes as differences.
+**Each side is either a live endpoint or a saved file.** `--reference-file` / `--candidate-file` read either a
+JSON document written by the Export tab (*Export JSON…*) or by `opcua-export`'s JSON writer, or a **NodeSet2
+model file** (`.xml`, the format device vendors publish); a side that comes from a file is not downloaded and
+needs no connection, and two files compare completely offline. A truncated export is reported as such: the
+document keeps the `limits_hit` flags of its download, so the comparison warns that one side was cut short
+instead of reporting the missing nodes as differences.
 
 | Option | Meaning |
 |---|---|
 | `--reference ENDPOINT`, `--candidate ENDPOINT` | Baseline and replacement |
-| `--reference-file FILE`, `--candidate-file FILE` | Use a saved JSON export for that side instead of a live endpoint |
+| `--reference-file FILE`, `--candidate-file FILE` | Use a saved file for that side instead of a live endpoint: a JSON export (`.json`) or a NodeSet2 model file (`.xml`) |
 | `--node NODEID` (repeatable) | Roots to download on **both** sides; default `i=85` (Objects) |
 | `--tolerance functional\|strict\|device` | `functional` (default): node class, data type, value rank, array dimensions, access levels, type definition. `strict`: also display name and description. `device`: also write masks, event notifier, historizing, sampling interval, type flags, access restrictions and role permissions — the download then reads them automatically |
 | `--compare-value NODEID` (repeatable) | Compare status, variant type and payload of exactly these nodes (values are read only for them) |
+| `--compare-all-values` | Compare the value of every matched Variable/VariableType (implies `--values`); a value missing on one side is a difference |
 | `--ignore NODEID` (repeatable) | Nodes expected to differ (current time, counters, serial numbers) |
 | `--float-tolerance X` | Absolute tolerance for compared numbers (default `0` = exact) |
 | `--compare-reference-names` | Also compare the reference graph (type names, sources, targets) |
@@ -580,40 +640,65 @@ uv run python scripts/generate_example_comparison.py
 The comparison is evidence for the scope that was browsed with that identity. It is not a statement that both
 servers behave identically under load, and it sends no write or method call.
 
-### Headless commands: `opcua-read`, `opcua-monitor`, `opcua-events`, `opcua-history`, `opcua-write`, `opcua-check`, `opcua-status`, `opcua-nodes`, `opcua-directory`
+### Headless commands: `opcua-read`, `opcua-monitor`, `opcua-events`, `opcua-conditions`, `opcua-history`, `opcua-write`, `opcua-check`, `opcua-status`, `opcua-nodes`, `opcua-file`, `opcua-directory`
 
-Nine Qt-free front ends over the same services as the GUI — one per page that does something an
+Eleven Qt-free front ends over the same services as the GUI — one per page that does something an
 operator or a script needs, so nothing the tool can do is GUI-only:
 
 ```bash
 opcua-read --endpoint opc.tcp://192.168.1.100:4840 --node ns=2;s=Temperature
 opcua-read --endpoint opc.tcp://plc:4840 --node i=85 --attribute DisplayName --json
 opcua-monitor --endpoint opc.tcp://plc:4840 --node ns=2;s=Temperature --seconds 30
+opcua-monitor --endpoint opc.tcp://plc:4840 --node ns=2;s=Temperature --count 100 \
+              --output temperature-log.csv
 opcua-events --endpoint opc.tcp://plc:4840 --seconds 30 --refresh --json
 opcua-events --endpoint opc.tcp://plc:4840 --acknowledge 0102ff --condition ns=2;s=Pump --confirm
+opcua-events --endpoint opc.tcp://plc:4840 --condition-action comment --eventid 0102ff \
+             --condition ns=2;s=Pump --comment "seen, valve replaced" --confirm
+opcua-events --endpoint opc.tcp://plc:4840 --history --from 2026-11-21T00:00:00Z --json
+opcua-conditions --endpoint opc.tcp://plc:4840 --condition ns=2;s=PumpCondition --json
 opcua-history --endpoint opc.tcp://plc:4840 --node ns=2;s=Temperature --csv
+opcua-history --endpoint opc.tcp://plc:4840 --node ns=2;s=Temperature --update insert \
+               --entry 2026-11-21T10:00:00Z=21.5 --confirm
 opcua-write --endpoint opc.tcp://plc:4840 --node ns=2;s=Temperature --value 42.5 --confirm
 opcua-check --endpoint opc.tcp://plc:4840 --variable ns=2;s=Temperature --report checks.html
 opcua-status --endpoint opc.tcp://plc:4840 --json
 opcua-nodes --endpoint opc.tcp://plc:4840 --create Variable --parent ns=2;s=Line1 --name Setpoint \
             --data-type i=11 --value 21.5 --confirm
+opcua-file --endpoint opc.tcp://plc:4840 --node ns=2;s=DeviceConfig --output config.bin
+opcua-file --endpoint opc.tcp://plc:4840 --node ns=2;s=DeviceConfig --input config.bin --confirm
 opcua-directory --discovery-url opc.tcp://192.168.1.10:4840 --json
+opcua-certificate --application-uri urn:example:opcua:client --common-name line1-client \
+                  --output-dir ~/certs
 ```
 
 `opcua-read` reads **Value** by default and any attribute shown by the Address space panel with `--attribute`
 (`NodeClass`, `BrowseName`, `DisplayName`, `DataType`, `ValueRank`, `AccessLevel`, …). Exit codes: `0` every read
 was Good, `1` connection/session failure, `2` unusable arguments, `3` at least one Bad status. `opcua-monitor`
 creates one data-change subscription and prints each notification until `--count` or `--seconds`; `--json` prints
-one JSON object per line, and it exits `3` if no notification arrived. `opcua-history` performs one
+one JSON object per line, and it exits `3` if no notification arrived. `--output FILE` writes the same rows as one
+versioned document (`.json`) or CSV (`.csv`) when the run ends. `opcua-history` performs one
 `HistoryRead` for one variable (`--from` / `--to` ISO-8601, `--max-values`) and prints summary + values, a
 versioned JSON document or CSV; `--aggregate average|minimum|maximum|count` with `--interval MS` requests a
 processed read instead (both `--from` and `--to` are then required, and the server may not support aggregates),
-and `--sparkline` adds a one-line text trend of the numeric values. `opcua-events` creates one event subscription
+and `--sparkline` adds a one-line text trend of the numeric values. `--update insert|replace|delete` prepares one
+`HistoryUpdate` (insert/replace `--entry ISO=VALUE`, repeatable; delete takes `--from`/`--to`), sends it only with
+`--confirm`, and prints the read-back evidence; it changes the server's historian, not the live value, and exits
+`3` when the update failed or its result is unknown. `opcua-events` creates one event subscription
 (default source: the Server object) with the same server-side filtering as the Events tab (`--event-type`,
-`--select`, `--min-severity`), prints each event until `--count` or `--seconds`, and offers the tab's two condition
-actions: `--refresh` sends one `ConditionRefresh` and reports whether `RefreshStart`/`RefreshEnd` arrived, and
-`--acknowledge EVENTID --condition NODEID --confirm` sends one `Acknowledge` call (without `--confirm` it exits `2`
-and sends nothing; the JSON output carries the EventId and condition NodeId of every event). `opcua-write` always previews (server DataType/ValueRank and the parsed value),
+`--select`, `--min-severity`), prints each event until `--count` or `--seconds`, and offers the tab's condition
+actions: `--refresh` sends one `ConditionRefresh` and reports whether `RefreshStart`/`RefreshEnd` arrived;
+`--acknowledge EVENTID --condition NODEID --confirm` sends one `Acknowledge` call, and
+`--condition-action acknowledge|confirm|enable|disable|comment --eventid EVENTID --condition NODEID --confirm`
+reaches the same five methods as the tab (without `--confirm` either form exits `2` and sends nothing; the JSON
+output carries the EventId and condition NodeId of every event, and one action per run is sent). `--history`
+reads one source's **stored events** instead of subscribing (`--from`/`--to`, `--max-events`, `--json`), with the
+same event-type/field/severity filter; it sends nothing. `opcua-conditions` prints an **alarm summary**: with
+`--condition NODEID` (repeatable) it reads those condition objects, otherwise it listens to the condition event
+type for `--seconds` and reads every condition those events name. It reads `AckedState`, `ConfirmedState`,
+`EnabledState` and `Retain` from the condition's own variables on demand, reports a state the condition does not
+expose as *not exposed*, and never acknowledges anything. `opcua-write`
+always previews (server DataType/ValueRank and the parsed value),
 sends only with `--confirm`, sends exactly one write, reads it back and optionally restores the previous value
 with `--restore`; without `--confirm` it exits `2` and sends nothing. `opcua-check` runs the **same suite as the
 Tests tab** and prints or writes the same report (`--report checks.json` / `.html`, or `--json` for the canonical
@@ -624,10 +709,15 @@ failed, so a CI job gets the verdict from the exit code. `opcua-status` reads th
 ServerStatus/ServerDiagnostics snapshot as the Server tab (`--limits-only` for just the capability limits).
 `opcua-nodes` performs **one** structural change per invocation — `--create` (server-assigned NodeId, read back) or
 `--delete` (verified by reading the node again), or `--attribute DisplayName|Description` — and never without
-`--confirm`. `opcua-directory` asks a discovery endpoint (LDS/GDS or any server) with one `FindServers` call and
-prints what it advertises; it opens no session and contacts no found server. All nine use the same security flags
-as `opcua-export` (passwords from `--password-env` or a prompt, explicit certificate approval, no downgrade) and
-none is included in the standalone bundles.
+`--confirm`. `opcua-file` reads one `FileType` object to `--output` (no confirmation: it stores nothing), or
+replaces it from `--input` only with `--confirm`; the transfer is bounded (1 MiB by default, 4 MiB at most),
+chunked, sent once per chunk, never retried, and an upload reads a bounded prefix back as evidence. `opcua-directory` asks a discovery endpoint (LDS/GDS or any server) with one `FindServers` call and
+prints what it advertises; it opens no session and contacts no found server. `opcua-certificate` writes a client
+certificate or a signing request locally (see [Creating a client certificate](#5a-creating-a-client-certificate)):
+no endpoint, no session, no confirmation needed, and an existing file is only replaced with `--overwrite`
+(exit `3` when the files exist, `2` when the request is unusable). All the commands that talk to a server use the
+same security flags as `opcua-export` (passwords from `--password-env` or a prompt, explicit certificate approval,
+no downgrade), and none of them is included in the standalone bundles.
 
 ### Operator sequences: the Sequences tab
 
@@ -753,8 +843,14 @@ StatusCodes and the restore outcome, so a change can always be traced afterwards
 uv sync
 uv run pytest -q                          # unit + integration (starts a local demo server)
 uv run pytest -n auto --dist loadscope    # parallel run (qapp is module-scoped)
-uv run pytest tests/unit -q               # fast, no network (583 tests, ~8 s)
+uv run pytest tests/unit -q               # fast, no network (761 tests, ~14 s)
+uvx ruff check src tests scripts          # lint gate
+uv run mypy                               # typing gate for the Qt/asyncua-free modules
 ```
+
+CI (`.github/workflows/ci.yml`) runs the lint and typing gates, the unit suite on Python 3.11, 3.12 and 3.13,
+the full suite on Linux and the unit suite on Windows on every push and pull request; `package.yml` only
+builds and smoke-tests the bundles.
 
 * **Unit**: value serialization/flagging, certificate summaries and endpoint selection (no downgrade),
   trust store + settings (no secrets on disk), log redaction, JSON/CSV document shape, NodeId parsing,
@@ -763,7 +859,11 @@ uv run pytest tests/unit -q               # fast, no network (583 tests, ~8 s)
   the server; matrices, unions and optional-field structures are refused), the raw-history request shape and
   its continuation-point handling (against a fake session), the interactive write result semantics (a failed
   write is never hidden by a restore) and method-signature rows, the NumericRange validation and
-  `IndexRange`/`MaxAge`/`TimestampsToReturn` request shape, the browse-filter request shape (reference type,
+  `IndexRange`/`MaxAge`/`TimestampsToReturn` request shape, the engineering-units/range decoding against a fake
+  session (typed and mapping values, namespace-0 preference, Bad status and wrong-structure reports) with its
+  display text and detail rows, the NodeSet2 loader (alias resolution, UANodeSet schema defaults, inverse
+  references normalised to forward edges, the JSON-safe value shapes, an undecoded structure reported instead of
+  compared, and a `DOCTYPE` refused), the browse-filter request shape (reference type,
   direction, subtypes, node class), the `AddNodes`/`DeleteNodes` request shape and outcome rules, and the export
   CLI's argument mapping and certificate-approval decisions (no network).
 * **Integration**: against the in-process demo server — discovery (endpoints and the FindServers
@@ -776,7 +876,10 @@ uv run pytest tests/unit -q               # fast, no network (583 tests, ~8 s)
   rejection, not-advertised security rejection, the functional check suite (including the constant-value case
   and the opt-in recovery check), server status/diagnostics, raw history of a historized and a
   non-historized node, an interactive write (with and without restore, refused value, non-variable target),
-  one method call (signature, wrong argument count, output), value reads with and without read options,
+  one method call (signature, wrong argument count, output), value reads with and without read options, the
+  engineering properties of the analog demo variable (units, range, none for other nodes) and the same facts
+  through `opcua-read --attribute EngineeringUnits|EURange`, a NodeSet2 export loaded back and compared
+  attribute by attribute with the live download it came from,
   metadata writes (refused by the demo server, accepted by an admin-role server), filtered browses
   (reference type, node class, direction), node management (refused by the demo server, an admin server creating
   and deleting an `Object` and a `Variable` with its value)
@@ -793,7 +896,8 @@ uv run pytest tests/unit -q               # fast, no network (583 tests, ~8 s)
   JSON export; Sequences tab load, dry run and run; History tab reads a historized node and reports a
   non-historized one; the Find servers dialog lists the demo server and fills the endpoint field; the Write & call
   page declines and accepts a write, restores the previous value, calls a method, reports a refused attribute
-  write and a refused node creation/deletion; the value panel reads with IndexRange, MaxAge and a timestamp choice;
+  write and a refused node creation/deletion; the value panel reads with IndexRange, MaxAge and a timestamp choice
+  and shows the node's engineering units and range, or nothing when it exposes none;
   the browse filter narrows the tree).
 
 ## 10. Limitations
@@ -820,9 +924,14 @@ The implemented scope is complete; the following are **not** claimed:
   default. This is separate from the session-level **Keep reconnecting when the link drops** toggle (Connection
   tab → *Resilience*, on by default), which retries a dropped link in the background without operator action.
 * **The suite covers one session, one browse root and one variable** — not every node or DataType.
-* **History is a read-only point-in-time view.** The **History** tab reads stored values with `HistoryRead`:
-  raw modified details by default, or one aggregate (average/minimum/maximum/count) with a processing interval
-  when both From and To are set. There is still no read-at-time, no event history and no `HistoryUpdate`. The
+* **History is read on demand, with one guarded update path.** The **History** tab reads stored values with
+  `HistoryRead`: raw modified details by default, or one aggregate (average/minimum/maximum/count) with a
+  processing interval when both From and To are set. There is still no read-at-time and no modified history;
+  event history lives on the **Events** tab (`ReadEventDetails`). **Update history** sends exactly one
+  `HistoryUpdate` — insert or replace stored values, or delete a range — on one node, after a preview and a
+  confirmation, and reads the affected range back; it changes the server's historian, not the variable's live
+  value, there is no undo or batch, servers usually allow it for privileged users only, and a refusal is
+  reported with its StatusCode. A read-back is evidence, never proof that the historian kept the values. The
   trend chart draws the numeric values of exactly that one result — no second read, no interpolation and no
   resampling — and states how many values it could not plot; it is a view of the table, not an analysis.
   Whether values exist, which ones, whether the server supports aggregates and their accuracy is entirely
@@ -848,17 +957,38 @@ The implemented scope is complete; the following are **not** claimed:
 * **A comparison is structural evidence, not an equivalence guarantee.** The **Compare** tab and
   `opcua-compare` compare what each session could browse and read with one identity, from one point in time.
   Neither compares behaviour under load, internal limits, or anything that requires a write.
-* **Events are notifications, not alarm management.** The **Events** tab subscribes to a source's `EventNotifier`
-  and shows the selected fields. It has exactly two condition actions. Acknowledging one selected condition event
-  is exactly one `Acknowledge` method call, after an explicit confirmation, through the single write path with
-  `operator-dialog` authority. **Refresh conditions** is one `ConditionRefresh` call on the running subscription,
-  which asks the server to publish the conditions it already retains again; it needs no confirmation because it
-  stores, acknowledges and changes nothing, and the server's `RefreshStart`/`RefreshEnd` events are reported as
-  the only evidence that it arrived. Neither action ever calls `Confirm`, `Enable` or `AddComment`, both are
-  never retried, and an acknowledgement is not proof that the process condition has gone away. Acknowledging
-  requires a condition-type subscription (`ConditionType` or a subtype such as `AcknowledgeableConditionType`) so
-  the event carries a condition identity and an EventId. There is no `ConditionRefresh2`, no event history, no
-  automatic acknowledgement and no change to a condition's enabled state. A source that cannot publish events
+* **A NodeSet2 side is a model, not a capture.** `--reference-file model.NodeSet2.xml` (and the same choice in
+  the Compare tab) reads the file the vendor published: every node element, its BrowseName/DisplayName,
+  DataType, ValueRank, ArrayDimensions, AccessLevel/UserAccessLevel and references, with `Aliases` resolved and
+  inverse references normalised to forward edges. It is **not** a download, so it has no timestamps, no
+  connection, no inaccessible-node list and **no device attributes** — the `device` tolerance therefore reports
+  "not compared" instead of claiming equality. Attributes the UANodeSet schema gives a default are read as that
+  default when absent (`ValueRank` -1, `AccessLevel`/`UserAccessLevel` = `CurrentRead`), because both the schema
+  and asyncua's writer omit the default value; a file can consequently not express "no access at all". Values are
+  decoded for the built-in scalar types and their 1-D arrays (in the same JSON-safe shapes a live read uses);
+  structures, `ExtensionObject` bodies and `StatusCodes` are not decoded, so those nodes have no value and the
+  file's `limitations` say how many. The file is parsed as XML without schema validation, and a document with a
+  `DOCTYPE`/entity declaration is refused outright.
+* **Events are notifications, and the condition methods are one-shot calls.** The **Events** tab subscribes to a
+  source's `EventNotifier` and shows the selected fields; **Event history** reads one source's stored events
+  with one bounded `ReadEventDetails` (the server decides what it kept and the rows are marked *stored*). One
+  selected condition event can be sent to the condition's own methods: `Acknowledge`, `Confirm`, `Enable`,
+  `Disable` and `AddComment` are five separate commands, each exactly one method call, after its own explicit
+  confirmation, through the single write path with `operator-dialog` authority. **Condition state is read, not
+  tracked**: the **Alarm summary** reads `AckedState`/`ConfirmedState`/`EnabledState`/`Retain` from each condition
+  object on demand (and reports a state it does not expose as *not exposed*); nothing is inferred from an event,
+  no transition history exists, no state is cached between reads, and the client does not decide which method is
+  legal next (the server refuses). The confirmation text says what that one method does — an acknowledgement is
+  not proof that the process condition has gone away, a confirmation is not an acknowledgement, and a disabled
+  condition still exists.
+  Every action needs a condition-type subscription (`ConditionType` or a subtype such as
+  `AcknowledgeableConditionType`) so the event carries a condition identity and an EventId, and a method the
+  condition does not expose is reported as missing instead of being invented. **Refresh conditions** is one
+  `ConditionRefresh` call on the running subscription; it needs no confirmation because it stores, acknowledges
+  and changes nothing, and the server's `RefreshStart`/`RefreshEnd` events are reported as the only evidence that
+  it arrived. Nothing is retried, there is no `ConditionRefresh2`, no automatic acknowledgement and no
+  dialog-condition creation. Stored events are read from the server (they are not kept by the client), and no
+  condition transition history is kept. A source that cannot publish events
   (no `EventNotifier`, unknown NodeId, unsupported service) is reported per source with its StatusCode. Event
   sources are session state, not project state: a project does not store them.
 * **`EventNotifier` is read on demand, not downloaded.** The Address space panel reads it for the selected node
@@ -873,8 +1003,9 @@ The implemented scope is complete; the following are **not** claimed:
   the separate **History** tab.
 * **History is server data, not client state.** The demo server's historian is in memory (it disappears on
   restart, applies the cap to the newest values and never returns a continuation point); a real server may page,
-  sort and trim differently. The client follows continuation points up to 50 pages and releases them, but it
-  never writes or deletes history and does not cache results beyond the table.
+  sort and trim differently. The client follows continuation points up to 50 pages and releases them. It writes
+  history only through the one confirmed `HistoryUpdate` path on the History tab and caches no result beyond
+  the table; it does not merge, version or backfill history.
 * **A server directory only lists what it was told.** **Find servers…** sends one `FindServers` request to the
   discovery endpoint you type (an LDS, a GDS, or any server — most servers list themselves) with an optional
   application-URI prefix filter. The entries are `ApplicationDescription` values exactly as the directory
@@ -892,22 +1023,82 @@ The implemented scope is complete; the following are **not** claimed:
   asked for. asyncua's demo server accepts `IndexRange` and `TimestampsToReturn` and returns the whole value with
   both timestamps, which is exactly why the client reports the request instead of pretending it sliced. `MaxAge`
   is a cache hint, not a force-read. There is no locale option: the OPC UA `Read` service has no locale field.
+* **Engineering units and the value range are read, never inferred.** The *Engineering:* line and the
+  `EngineeringUnits`/`EURange` rows come from the node's own properties (one Browse of its `HasProperty`
+  references and one Read of their values, per selection). A node that is not an analog item — or whose
+  properties are absent, unreadable or of another structure — shows no unit and no range, and an unreadable
+  property keeps its StatusCode in the table. The client applies **no unit conversion and no scaling** (a value
+  is never multiplied to fit the range), never synthesises a missing unit or bound, and neither property is part
+  of a download, a JSON/CSV export or a NodeSet2 file.
 * **Metadata writes are limited to `DisplayName` and `Description`.** Those are the only non-Value attributes the
   client writes, each with a confirmation and a read-back compare. Servers normally allow non-Value writes for
   administrators only — asyncua's demo server answers `BadUserAccessDenied` for its `demo` user — so a refusal is
   the expected answer, not a defect. There is no write of `WriteMask`, `AccessLevel`, `DataType`, `Historizing`
   or any other structural attribute.
+* **Certificate creation is a local convenience, not a PKI.** *Create certificate…* (and `opcua-certificate`)
+  writes a self-signed client certificate or a signing request with this application's URI as its only
+  subjectAltName, plus an **unencrypted** PKCS#8 private key (file mode `600`). It does not run a CA, does not
+  issue anything for another application, does not register with a GDS, does not install or trust a certificate
+  on any server and never connects; a server accepts the result only if its administrator added it. A signing
+  request has no lifetime until a CA issues from it, so the client reports the request's SHA-256 and says so
+  instead of presenting it as a certificate.
+  The selected pair is also checked locally on **Connect** (expired, not yet valid, missing
+  application URI in `subjectAltName`, key that does not belong to the certificate); that check is a
+  warning with an explicit *Connect anyway?* question, never a silent block, and the server's own answer
+  stays the verdict. `opcua-monitor`/`opcua-events` print the same findings on stderr.
+* **Chain and revocation evidence does not replace the approval.** The client reports whether a presented
+  certificate chains to a **CA anchor** imported into the trust store and whether a loaded **CRL** lists it as
+  revoked. All of it is local and offline, and it never decides: the certificate is accepted only when its own
+  fingerprint is approved (or `--trust-server-certificate` / the dialog confirmation says so), and an anchor is
+  deliberately not an approval. A missing CRL, a CRL that expired or that is signed by another key, and an
+  issuer that is not in the trust store are reported as *unknown* / *incomplete* — never as "not revoked". A
+  `revoked` entry is shown loudly and the operator still has to approve explicitly; the evidence is **not**
+  re-checked later, so a certificate revoked after approval stays in use until it is removed from the trust
+  store. **OCSP is not implemented**: it requires a network call to a responder URL, which this tool does not
+  make from a plant network, and `cryptography`'s OCSP client is not wired in. There is no CRL fetching,
+  no automatic CRL distribution-point lookup, no delta CRL and no path-length/name-constraint policy.
+* **OPC UA Part 6 ECC is not implemented by asyncua 2.1.0.** The selectable policies are `None`,
+  `Basic128Rsa15`, `Basic256`, `Basic256Sha256`, `Aes128_Sha256_RsaOaep` and `Aes256_Sha256_RsaPss`. An endpoint
+  that offers only `SecurityPolicy#ECC_nistP256` (or another Part 6 ECC policy, including the Brainpool and
+  Curve25519/448 variants) is reported **by name** with that reason, and `--policy ECC_nistP256` is refused with
+  the same explanation, instead of appearing as an unknown policy or a mysterious handshake failure. Supporting
+  ECC needs an asyncua release that implements it; this client does not hand-roll the secure channel.
+* **An exported log is the bounded table, not a recording.** *Export log…* (and `--output` on
+  `opcua-monitor`/`opcua-events`) writes the rows a table currently holds — after *Keep rows* has already
+  dropped older ones — as a versioned JSON document (`format`/`format_version`, endpoint, rows) or as CSV.
+  It is a snapshot of what arrived during that session, not a historian: nothing is buffered beyond the
+  table, and nothing is re-read from the server for the export. **Export values…** on the **History** page
+  follows the same rule for one `HistoryRead`: it writes the values that read returned, in the document and
+  the CSV columns `opcua-history --json`/`--csv` print and nothing else. **Export snapshot…** on the **Server**
+  page writes the one snapshot it shows as the `opcua-status` document; that snapshot is a nested document
+  (counters, limits, not-provided and unavailable maps), so it has exactly one representation and no CSV.
 * **Node management is one node per request and admin-only in practice.** The **Write & call** page can create one
   `Object`/`Variable` below a parent (server-assigned NodeId, read back) or delete one node (references deleted
   with it, verified by reading it again). There is no batch creation, no reference editing (`AddReferences`), no
   child check before a delete and no undo. Most servers — asyncua's demo server included — answer
   `BadUserAccessDenied` unless the identity is an administrator.
+* **A device file is one `FileType` object, and the device decides what it means.** The methods are resolved from
+  the object's own components by BrowseName, so a server that names them differently is reported by name instead
+  of being guessed at. One transfer at a time: `Open`/`Read`/`Close` for a read, `Open(Write|EraseExisting)` /
+  `Write` / `Close` plus a bounded read-back for a write. Both are capped (1 MiB by default, 4 MiB at most,
+  8 KiB chunks), each chunk is one method call sent once, and there is no retry, no resume and no undo — a
+  cancelled write leaves what the device already accepted. The read-back compares only a prefix, so it is
+  evidence that the bytes arrived, never proof that the device kept, validated or will use the file. A file a
+  device exposes through something other than `FileType` is out of scope.
 * **Data-change filters are evaluated by the server.** The Live monitor sends the requested trigger/deadband
   unchanged; whether it is honoured depends on the server and on the variable (a percent deadband needs an
   `EURange` property, and non-numeric values cannot use a deadband). The demo server accepts the filter but does
   not implement deadband suppression. The publishing/sampling intervals are requests; the server may revise them
   and the UI reports the revised publishing interval. A filter is fixed at start — changing it recreates the
   subscription — while intervals and the monitoring mode can be changed while it runs.
+* **The live trend is a view of the notifications this tab already received.** Selecting a monitored item draws
+  its numbers in arrival order on the client's receive time (a notification may arrive without a source
+  timestamp, and mixing the two clocks would draw a shape the server never produced). The chart keeps the newest
+  *Keep rows* points (5 000 at most), says how many older points it dropped, counts values that are not a single
+  number (arrays, structures, text that does not parse) instead of plotting them, and marks a non-Good
+  StatusCode. **Clear notifications** drops the chart together with the log, because it is the same set of
+  values; **Pause** freezes the log only, so the chart keeps following the values that arrive. Nothing is
+  smoothed, interpolated or resampled, and there is no second read — use the History tab for stored values.
 * Downloads reflect what the session was allowed to browse: access-denied nodes, timeouts and disconnects are
   reported (`inaccessible_nodes`) instead of being hidden.
 

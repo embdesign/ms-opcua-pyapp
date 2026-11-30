@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from opcua_explorer.opcua import node_management, write_service
+from opcua_explorer.opcua import file_transfer, history_service, node_management, write_service
 
 #: Modules documented as importing neither asyncua nor Qt (``docs/architecture.md`` §2).
 _PURE_MODULES = (
@@ -35,6 +35,7 @@ _PURE_MODULES = (
     "opcua_explorer.reporting",
     "opcua_explorer.compare",
     "opcua_explorer.trend",
+    "opcua_explorer.certificate_creation",
     "opcua_explorer.exporters",
 )
 
@@ -54,10 +55,25 @@ _PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "src" / "opcua_explorer"
 _SEND_MODULE = "opcua/write_service.py"
 #: The only module that may send AddNodes/DeleteNodes.
 _STRUCTURE_MODULE = "opcua/node_management.py"
+#: The only module that may send a HistoryUpdate.
+_HISTORY_UPDATE_MODULE = "opcua/history_service.py"
+#: The only module that may build a FileType open mode (a transfer is one sequence of calls).
+_FILE_TRANSFER_MODULE = "opcua/file_transfer.py"
 #: The demo server writes its own local model and is never a client.
 _SEND_EXEMPT_PREFIXES = ("demo/",)
 _SEND_ATTRIBUTES = ("write_value", "call_method")
 _STRUCTURE_ATTRIBUTES = ("add_nodes", "delete_nodes")
+_HISTORY_UPDATE_ATTRIBUTES = ("history_update",)
+#: Calls the read-only condition-state reader must never make.
+_MUTATING_ATTRIBUTES = (
+    "write_value",
+    "call_method",
+    "history_update",
+    "add_nodes",
+    "delete_nodes",
+    "condition_action",
+    "refresh_conditions",
+)
 
 
 def _send_call_sites() -> dict[str, list[int]]:
@@ -118,12 +134,68 @@ def test_only_node_management_sends_add_or_delete_nodes() -> None:
     assert sites == {}, f"send AddNodes/DeleteNodes through opcua/node_management.py instead: {sites}"
 
 
+def _attribute_call_sites(attributes: tuple[str, ...]) -> dict[str, list[int]]:
+    sites: dict[str, list[int]] = {}
+    for path in sorted(_PACKAGE_ROOT.rglob("*.py")):
+        relative = path.relative_to(_PACKAGE_ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if node.func.attr in attributes:
+                sites.setdefault(relative, []).append(node.lineno)
+    return sites
+
+
+def test_only_history_service_sends_a_history_update() -> None:
+    sites = _attribute_call_sites(_HISTORY_UPDATE_ATTRIBUTES)
+    assert set(sites) == {_HISTORY_UPDATE_MODULE}, (
+        "send a HistoryUpdate only through opcua/history_service.py: " f"{sites}"
+    )
+
+
+def test_condition_state_reader_is_read_only() -> None:
+    sites = _attribute_call_sites(_MUTATING_ATTRIBUTES)
+    assert "opcua/condition_state.py" not in sites, (
+        "opcua/condition_state.py must only browse and read: " f"{sites.get('opcua/condition_state.py')}"
+    )
+
+
 def test_node_management_requires_an_authority() -> None:
     for name in ("create_node", "delete_node"):
         parameter = inspect.signature(getattr(node_management, name)).parameters.get("authorization")
         assert parameter is not None, f"{name} must state the authority it sends under"
         assert parameter.kind is inspect.Parameter.KEYWORD_ONLY, f"{name}: authorization must be keyword-only"
         assert parameter.default is inspect.Parameter.empty, f"{name}: authorization must not have a default"
+
+
+def test_only_file_transfer_builds_file_open_modes() -> None:
+    """A FileType transfer is one sequence of calls; only one module may build its open modes."""
+    sites: dict[str, list[int]] = {}
+    for path in sorted(_PACKAGE_ROOT.rglob("*.py")):
+        relative = path.relative_to(_PACKAGE_ROOT).as_posix()
+        if relative == _FILE_TRANSFER_MODULE or relative.startswith(_SEND_EXEMPT_PREFIXES):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "OpenFileMode":
+                sites.setdefault(relative, []).append(node.lineno)
+    assert sites == {}, f"build FileType open modes in opcua/file_transfer.py instead: {sites}"
+
+
+def test_file_transfer_sends_only_through_the_write_service() -> None:
+    """Reuse the one send implementation: no method call assembled inside file_transfer."""
+    tree = ast.parse((_PACKAGE_ROOT / _FILE_TRANSFER_MODULE).read_text(encoding="utf-8"))
+    called = {
+        node.func.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+    }
+    assert "call_method" not in called
+    assert {"prepare_call", "send_prepared_call"} <= called
+    parameter = inspect.signature(file_transfer.upload_file).parameters.get("authorization")
+    assert parameter is not None and parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is inspect.Parameter.empty
 
 
 def test_write_service_stays_transport_neutral() -> None:
@@ -191,12 +263,15 @@ def test_cli_front_ends_do_not_import_asyncua() -> None:
         "cli_read.py",
         "cli_monitor.py",
         "cli_events.py",
+        "cli_conditions.py",
         "cli_history.py",
         "cli_write.py",
         "cli_check.py",
         "cli_status.py",
         "cli_nodes.py",
+        "cli_file.py",
         "cli_directory.py",
+        "cli_certificate.py",
     )
     for front_end in front_ends:
         tree = ast.parse((_PACKAGE_ROOT / front_end).read_text(encoding="utf-8"))
@@ -218,10 +293,18 @@ def test_every_send_requires_an_authority() -> None:
         "write_variable",
         "call_method",
         "restore_value",
-        "acknowledge_condition",
+        "condition_action",
         "refresh_conditions",
     ):
         parameter = inspect.signature(getattr(write_service, name)).parameters.get("authorization")
         assert parameter is not None, f"{name} must state the authority it sends under"
         assert parameter.kind is inspect.Parameter.KEYWORD_ONLY, f"{name}: authorization must be keyword-only"
         assert parameter.default is inspect.Parameter.empty, f"{name}: authorization must not have a default"
+
+
+@pytest.mark.parametrize("name", ["history_update", "send_prepared_history_update"])
+def test_history_update_requires_an_authority(name: str) -> None:
+    parameter = inspect.signature(getattr(history_service, name)).parameters.get("authorization")
+    assert parameter is not None, f"{name} must state the authority it sends under"
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY, f"{name}: authorization must be keyword-only"
+    assert parameter.default is inspect.Parameter.empty, f"{name}: authorization must not have a default"

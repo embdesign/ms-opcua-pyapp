@@ -365,6 +365,73 @@ def test_value_type_difference_is_reported_when_listed() -> None:
     assert [item.attribute for item in result.changed[0].attributes] == ["Value.Type", "Value.Payload"]
 
 
+def test_compare_all_values_reports_a_payload_difference() -> None:
+    reference = _snapshot("opc.tcp://old:4840", [_node("ns=1;i=7", value=_value(20.5))])
+    candidate = _snapshot("opc.tcp://new:4840", [_node("ns=1;i=7", value=_value(21.5))])
+    config = ComparisonConfig(compare_all_values=True)
+
+    result = compare_address_spaces(reference, candidate, config)
+
+    assert len(result.changed) == 1
+    assert [item.attribute for item in result.changed[0].attributes] == ["Value.Payload"]
+
+
+def test_compare_all_values_compares_every_variable_not_just_listed() -> None:
+    reference = _snapshot(
+        "opc.tcp://old:4840",
+        [_node("ns=1;i=7", "Temperature", value=_value(20.5)), _node("ns=1;i=8", "Pressure", value=_value(1.0))],
+    )
+    candidate = _snapshot(
+        "opc.tcp://new:4840",
+        [_node("ns=1;i=7", "Temperature", value=_value(20.5)), _node("ns=1;i=8", "Pressure", value=_value(2.0))],
+    )
+    config = ComparisonConfig(compare_all_values=True)
+
+    result = compare_address_spaces(reference, candidate, config)
+
+    assert len(result.changed) == 1
+    assert result.changed[0].key == "urn:example:plant|i=8"
+
+
+def test_compare_all_values_skips_non_variable_nodes() -> None:
+    reference = _snapshot(
+        "opc.tcp://old:4840",
+        [_node("ns=1;i=5", "Plant", node_class="Object", data_type=None, type_definition="i=58")],
+    )
+    candidate = _snapshot(
+        "opc.tcp://new:4840",
+        [_node("ns=1;i=5", "Plant", node_class="Object", data_type=None, type_definition="i=58")],
+    )
+    config = ComparisonConfig(compare_all_values=True)
+
+    result = compare_address_spaces(reference, candidate, config)
+
+    assert result.is_equal, result.summary_text()
+
+
+def test_compare_all_values_warns_when_values_were_not_read() -> None:
+    reference = _snapshot("opc.tcp://old:4840", [_node("ns=1;i=7", value=_value(20.5))])
+    candidate = _snapshot("opc.tcp://new:4840", [_node("ns=1;i=7", value=_value(21.5))])
+    reference.values_included = False
+    candidate.values_included = False
+    config = ComparisonConfig(compare_all_values=True)
+
+    result = compare_address_spaces(reference, candidate, config)
+
+    assert any("compare_all_values" in warning for warning in result.warnings)
+
+
+def test_compare_all_values_reports_a_missing_value_as_a_difference() -> None:
+    reference = _snapshot("opc.tcp://old:4840", [_node("ns=1;i=7", value=_value(20.5))])
+    candidate = _snapshot("opc.tcp://new:4840", [_node("ns=1;i=7")])
+    config = ComparisonConfig(compare_all_values=True)
+
+    result = compare_address_spaces(reference, candidate, config)
+
+    assert len(result.changed) == 1
+    assert any(item.attribute == "Value" for item in result.changed[0].attributes)
+
+
 # -- expectations and partial snapshots ------------------------------------
 
 
@@ -562,6 +629,74 @@ def test_the_device_tolerance_says_when_a_snapshot_lacks_device_attributes() -> 
     assert result.changed == []
     assert any("downloaded without them" in warning for warning in result.warnings)
     assert result.to_dict()["device_attributes_compared"] is False
+
+
+def test_data_type_definition_is_compared_field_by_field() -> None:
+    """A structured DataTypeDefinition differs on its fields, not its text."""
+    reference = _device_snapshot("opc.tcp://old:4840", write_mask="CurrentWrite")
+    candidate = _device_snapshot("opc.tcp://new:4840", write_mask="CurrentWrite")
+    reference.nodes["ns=1;i=7"].data_type_definition = {
+        "kind": "structure",
+        "fields": [{"name": "Setpoint", "data_type": "i=11", "value_rank": -1, "array_dimensions": []}],
+    }
+    candidate.nodes["ns=1;i=7"].data_type_definition = {
+        "kind": "structure",
+        "fields": [{"name": "Setpoint", "data_type": "i=12", "value_rank": -1, "array_dimensions": []}],
+    }
+
+    result = compare_address_spaces(reference, candidate, ComparisonConfig(tolerance="device"))
+
+    assert len(result.changed) == 1
+    attributes = {item.attribute for item in result.changed[0].attributes}
+    assert "DataTypeDefinition" in attributes
+
+
+def test_data_type_definition_falls_back_to_text_without_a_structure() -> None:
+    """Without the structured form, the bounded text is still compared."""
+    reference = _device_snapshot("opc.tcp://old:4840", write_mask="CurrentWrite")
+    candidate = _device_snapshot("opc.tcp://new:4840", write_mask="CurrentWrite")
+    reference.nodes["ns=1;i=7"].device_attributes["DataTypeDefinition"] = "a"
+    candidate.nodes["ns=1;i=7"].device_attributes["DataTypeDefinition"] = "b"
+
+    result = compare_address_spaces(reference, candidate, ComparisonConfig(tolerance="device"))
+
+    assert len(result.changed) == 1
+    assert result.changed[0].attributes[0].attribute == "DataTypeDefinition"
+
+
+def test_method_arguments_are_compared_field_by_field() -> None:
+    """A Method's InputArguments differ on their fields under the device tolerance."""
+    reference = _device_snapshot("opc.tcp://old:4840", write_mask="CurrentWrite")
+    candidate = _device_snapshot("opc.tcp://new:4840", write_mask="CurrentWrite")
+    reference.nodes["ns=1;i=7"].node_class = "Method"
+    candidate.nodes["ns=1;i=7"].node_class = "Method"
+    reference.nodes["ns=1;i=7"].method_arguments = [
+        {"name": "Setpoint", "data_type": "i=11", "value_rank": -1, "array_dimensions": [], "description": ""}
+    ]
+    candidate.nodes["ns=1;i=7"].method_arguments = [
+        {"name": "Setpoint", "data_type": "i=12", "value_rank": -1, "array_dimensions": [], "description": ""}
+    ]
+
+    result = compare_address_spaces(reference, candidate, ComparisonConfig(tolerance="device"))
+
+    assert len(result.changed) == 1
+    attributes = {item.attribute for item in result.changed[0].attributes}
+    assert "InputArguments" in attributes
+
+
+def test_method_arguments_unavailable_on_one_side_is_not_comparable() -> None:
+    """An unreadable signature is an unknown, never an empty signature."""
+    reference = _device_snapshot("opc.tcp://old:4840", write_mask="CurrentWrite")
+    candidate = _device_snapshot("opc.tcp://new:4840", write_mask="CurrentWrite")
+    reference.nodes["ns=1;i=7"].node_class = "Method"
+    candidate.nodes["ns=1;i=7"].node_class = "Method"
+    reference.nodes["ns=1;i=7"].method_arguments = []
+    candidate.nodes["ns=1;i=7"].unavailable["InputArguments"] = "could not be read"
+
+    result = compare_address_spaces(reference, candidate, ComparisonConfig(tolerance="device"))
+
+    assert len(result.not_comparable) == 1
+    assert result.not_comparable[0].attributes[0].attribute == "InputArguments"
 
 
 def test_reference_edges_outside_the_download_are_counted_not_reported_as_differences() -> None:
