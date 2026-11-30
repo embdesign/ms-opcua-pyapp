@@ -320,7 +320,8 @@ uv run python scripts/generate_example_comparison.py   # examples/sample-compari
 - `opcua/nodeset2.py` (dependency collection + export) and `opcua/nodeset2_validation.py` are still sizeable;
   target their helpers directly instead of growing the modules further.
 - `compare.py` is a pure function over two `AddressSpace` snapshots: namespace **URI** + identifier identity,
-  browse-path fallback only when unambiguous, values only for nodes named in the config, and a separate
+  browse-path fallback only when unambiguous, values only for nodes named in the config (or every matched
+  variable when `compare_all_values` is set), and a separate
   `not_comparable` bucket. Do not make it read, connect, or import asyncua/Qt; the front end does that.
 - `cli.py` (`opcua-export`), `cli_compare.py` (`opcua-compare`), `cli_read.py`, `cli_monitor.py`,
   `cli_events.py`, `cli_conditions.py`, `cli_history.py`, `cli_write.py`, `cli_check.py`, `cli_status.py`,

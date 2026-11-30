@@ -202,6 +202,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="compare the value of this node (status, variant type, payload); repeat for several",
     )
     comparison.add_argument(
+        "--compare-all-values",
+        action="store_true",
+        help=(
+            "compare the value of every matched Variable/VariableType (implies --values); "
+            "a value missing on one side is a difference"
+        ),
+    )
+    comparison.add_argument(
         "--ignore",
         action="append",
         metavar="NODEID",
@@ -298,7 +306,8 @@ def comparison_config_from_args(args: argparse.Namespace) -> ComparisonConfig:
         match_by_browse_path=not args.no_browse_path_match,
         compare_references=bool(args.compare_reference_names),
         value_node_ids=frozenset(args.compare_value or ()),
-        compare_value_payload=bool(args.compare_value),
+        compare_all_values=bool(args.compare_all_values),
+        compare_value_payload=bool(args.compare_value or args.compare_all_values),
         float_tolerance=float(args.float_tolerance),
         ignore_node_ids=frozenset(args.ignore or ()),
         max_differences=int(args.max_differences),
@@ -387,7 +396,7 @@ async def _side_snapshot(
 async def run_compare(args: argparse.Namespace) -> int:
     roots = list(args.node) if args.node else [DEFAULT_ROOT]
     traversal = traversal_config_from_args(args)
-    if args.compare_value and not traversal.include_values:
+    if (args.compare_value or args.compare_all_values) and not traversal.include_values:
         # Comparing a payload requires reading it; the download flag is implied.
         traversal = dataclasses.replace(traversal, include_values=True)
     if args.tolerance == TOLERANCE_DEVICE and not traversal.include_device_attributes:

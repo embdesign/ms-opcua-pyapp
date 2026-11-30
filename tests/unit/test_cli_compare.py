@@ -238,6 +238,23 @@ def test_values_are_read_when_a_node_is_listed_for_value_comparison(fake_service
     assert reference.traversal.include_values is True
 
 
+def test_compare_all_values_maps_to_the_shared_config() -> None:
+    config = cli_compare.comparison_config_from_args(_args("--compare-all-values"))
+
+    assert config.compare_all_values is True
+    assert config.compare_value_payload is True
+
+
+def test_compare_all_values_implies_reading_values(fake_services) -> None:
+    nodes = [_node("ns=1;s=Temperature", "Temperature")]
+    fake_services(_snapshot(REFERENCE, nodes), _snapshot(CANDIDATE, nodes))
+
+    asyncio.run(cli_compare.run_compare(_args("--quiet", "--compare-all-values")))
+
+    reference = _FakeService.created[0]
+    assert reference.traversal.include_values is True
+
+
 def test_a_failed_candidate_connection_still_closes_the_reference(monkeypatch) -> None:
     class _FailingCandidate(_FakeService):
         async def connect(self, settings) -> None:  # noqa: ANN001 - mirrors the real signature

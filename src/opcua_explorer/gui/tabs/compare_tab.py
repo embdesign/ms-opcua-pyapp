@@ -242,6 +242,11 @@ class CompareTab(QWidget):
         self.value_edit.setToolTip(
             "Compare the values of these nodes (status, type, payload). Values are read only for them."
         )
+        self.all_values_check = QCheckBox("Compare the value of every variable")
+        self.all_values_check.setToolTip(
+            "Compare the value of every matched Variable/VariableType (reads all values during the "
+            "download); a value missing on one side is a difference."
+        )
         self.float_tolerance_spin = QDoubleSpinBox()
         self.float_tolerance_spin.setDecimals(6)
         self.float_tolerance_spin.setRange(0.0, 1_000_000.0)
@@ -254,6 +259,7 @@ class CompareTab(QWidget):
         settings_layout.addRow("", self.references_check)
         settings_layout.addRow("Ignore (comma separated):", self.ignore_edit)
         settings_layout.addRow("Compare values of:", self.value_edit)
+        settings_layout.addRow("", self.all_values_check)
         settings_layout.addRow("Float tolerance:", self.float_tolerance_spin)
         layout.addWidget(settings_box)
 
@@ -460,12 +466,13 @@ class CompareTab(QWidget):
 
     def _traversal_config(self) -> TraversalConfig:
         values = split_node_id_list(self.value_edit.text())
+        compare_all = self.all_values_check.isChecked()
         max_nodes = self.max_nodes_spin.value()
         return TraversalConfig(
             max_nodes=None if max_nodes <= 0 else int(max_nodes),
             concurrency=DEFAULT_CONCURRENCY,
             batch_size=DEFAULT_BATCH_SIZE,
-            include_values=bool(values),
+            include_values=bool(values) or compare_all,
             # The device tolerance compares attributes that are not part of the data
             # model, so the download has to read them - otherwise the comparison would
             # report "not compared" for every node.
@@ -477,6 +484,7 @@ class CompareTab(QWidget):
             tolerance=str(self.tolerance_combo.currentData() or "functional"),
             compare_references=self.references_check.isChecked(),
             value_node_ids=split_node_id_list(self.value_edit.text()),
+            compare_all_values=self.all_values_check.isChecked(),
             ignore_node_ids=split_node_id_list(self.ignore_edit.text()),
             float_tolerance=float(self.float_tolerance_spin.value()),
             max_differences=DEFAULT_MAX_COMPARISON_DIFFERENCES,

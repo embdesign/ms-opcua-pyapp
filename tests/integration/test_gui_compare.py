@@ -182,6 +182,23 @@ def test_tab_reports_an_equal_result_without_rows(qapp) -> None:
         tab.deleteLater()
 
 
+def test_compare_all_values_checkbox_drives_both_configs(qapp) -> None:
+    tab = CompareTab(AsyncRunner())
+    try:
+        tab.all_values_check.setChecked(True)
+        traversal = tab._traversal_config()
+        config = tab._comparison_config()
+
+        assert traversal.include_values is True
+        assert config.compare_all_values is True
+
+        tab.all_values_check.setChecked(False)
+        assert tab._traversal_config().include_values is False
+        assert tab._comparison_config().compare_all_values is False
+    finally:
+        tab.deleteLater()
+
+
 def test_session_selectors_follow_the_open_sessions(qapp) -> None:
     tab = CompareTab(AsyncRunner())
     try:

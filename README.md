@@ -601,6 +601,7 @@ instead of reporting the missing nodes as differences.
 | `--node NODEID` (repeatable) | Roots to download on **both** sides; default `i=85` (Objects) |
 | `--tolerance functional\|strict\|device` | `functional` (default): node class, data type, value rank, array dimensions, access levels, type definition. `strict`: also display name and description. `device`: also write masks, event notifier, historizing, sampling interval, type flags, access restrictions and role permissions — the download then reads them automatically |
 | `--compare-value NODEID` (repeatable) | Compare status, variant type and payload of exactly these nodes (values are read only for them) |
+| `--compare-all-values` | Compare the value of every matched Variable/VariableType (implies `--values`); a value missing on one side is a difference |
 | `--ignore NODEID` (repeatable) | Nodes expected to differ (current time, counters, serial numbers) |
 | `--float-tolerance X` | Absolute tolerance for compared numbers (default `0` = exact) |
 | `--compare-reference-names` | Also compare the reference graph (type names, sources, targets) |

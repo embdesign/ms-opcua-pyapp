@@ -10,6 +10,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **Compare every variable value, not only the nodes you name.** The comparison previously compared values only
+  for nodes listed with `--compare-value` (or the Compare tab's *Compare values of* field). A new
+  `--compare-all-values` flag (and a *Compare the value of every variable* checkbox on the Compare tab) compares
+  the value of every matched `Variable`/`VariableType` — status, variant type and payload — with the same
+  `--float-tolerance`. It implies `--values` on the download, and a value that is missing on one side is reported
+  as a difference, never as equality. When a side was downloaded without values the result warns and compares
+  only the values that are present, so a partial comparison is never silent.
 - **Device files: read and write a `FileType` object.** A device that exposes a configuration or log file as an
   OPC UA Part 20 `FileType` object can now be read and written from the **Write & call** page and from a new
   headless `opcua-file` command. The methods are found on the object by BrowseName (an instance has its own
