@@ -21,7 +21,7 @@ Windows and Linux, no Docker.
 > (`opcua-compare`, also available as a Compare tab and usable with a saved JSON export or a NodeSet2 model
 > file), and operator-written
 > control sequences with a gate, dry run and run timeline (Sequences tab and `opcua-run-sequence`). The automated
-> suite has 1034 tests (757 unit + 277 integration). See
+> suite has 1038 tests (761 unit + 277 integration). See
 > [Limitations](#10-limitations) for what is deliberately *not* claimed, [PLAN.md](PLAN.md) for the
 > delivered scope and [HANDOFF.md](HANDOFF.md) for maintenance guidance.
 
@@ -51,7 +51,7 @@ session's client.
 | **Sequences** | Run an operator-written sequence document (`*.opcua-sequence.json`): `preconditions` that run before anything else (typically `assert` / verification checks; an `optional` `ensure` may set a prerequisite and therefore writes), an optional gate (acquire / keepalive / release) and a body of `write`, `expect`, `assert`, `ensure`, `call`, `delay`, `wait_until`; inputs via `${name}`; **Dry run** resolves every target, DataType and method signature and sends nothing; **Run** sends each step once, reads values back where the document asks, and reports the gate release |
 | **Export** | Download whole address space or a subtree with namespace filter, depth/node budget, request concurrency and batch size, progress and cancellation; explicit content switches for variable values and node descriptions; an **Export coverage** panel that states what the snapshot contains, what it never contains (details-panel-only attributes) and what each format can carry; write JSON, CSV or NodeSet2 XML (with dependency closure, missing-dependency report and optional XSD validation) |
 | **Logs & reports** | Live log with secret redaction, save/copy, operational summaries and written report paths |
-| **Compare** | Structural comparison of two sessions, or of a session and a saved file — a JSON export or a **NodeSet2 model file** published by the device vendor: pick reference and candidate, download the live side(s) with one scope, then review differences (missing / extra / changed / not comparable) with a filter and a per-node attribute detail; export the JSON or HTML report. The tolerance ladder is `functional` → `strict` (display text) → `device` (+ write masks, historizing, sampling interval, permissions and a field-by-field `DataTypeDefinition` comparison — the download reads them too; a NodeSet2 side has none, which the result states), and the result states when reference edges outside the downloaded nodes could not be compared |
+| **Compare** | Structural comparison of two sessions, or of a session and a saved file — a JSON export or a **NodeSet2 model file** published by the device vendor: pick reference and candidate, download the live side(s) with one scope, then review differences (missing / extra / changed / not comparable) with a filter and a per-node attribute detail; export the JSON or HTML report. The tolerance ladder is `functional` → `strict` (display text) → `device` (+ write masks, historizing, sampling interval, permissions, a field-by-field `DataTypeDefinition` comparison and a field-by-field method-signature comparison — the download reads them too; a NodeSet2 side has none, which the result states), and the result states when reference edges outside the downloaded nodes could not be compared |
 
 **File → Save project… / Open project…** stores and restores every session's configuration and editor state in
 one versioned JSON file — never credentials.
@@ -843,7 +843,7 @@ StatusCodes and the restore outcome, so a change can always be traced afterwards
 uv sync
 uv run pytest -q                          # unit + integration (starts a local demo server)
 uv run pytest -n auto --dist loadscope    # parallel run (qapp is module-scoped)
-uv run pytest tests/unit -q               # fast, no network (757 tests, ~14 s)
+uv run pytest tests/unit -q               # fast, no network (761 tests, ~14 s)
 uvx ruff check src tests scripts          # lint gate
 uv run mypy                               # typing gate for the Qt/asyncua-free modules
 ```

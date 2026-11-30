@@ -133,6 +133,10 @@ def _node_record(node_id: str, raw: Any) -> NodeRecord:
     record.value = _value_snapshot(data.get("value"))
     definition = data.get("data_type_definition")
     record.data_type_definition = dict(definition) if isinstance(definition, Mapping) else None
+    arguments = data.get("method_arguments")
+    record.method_arguments = (
+        [dict(item) for item in arguments if isinstance(item, Mapping)] if isinstance(arguments, list) else None
+    )
     record.unavailable = {
         str(name): str(status) for name, status in (data.get("unavailable_attributes") or {}).items()
     }

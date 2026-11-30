@@ -27,7 +27,7 @@ Completion criteria:
 
 **Complete for the delivered scope.** Nothing is blocked and no authorization is pending.
 
-1034 tests pass (757 unit), ruff and mypy report no findings, and the tree contains no debug leftovers. Remaining gaps
+1038 tests pass (761 unit), ruff and mypy report no findings, and the tree contains no debug leftovers. Remaining gaps
 are verification-only (Windows and a manual desktop session) and are listed under *Known issues and review
 findings* and *Next actions*.
 
@@ -226,8 +226,8 @@ Latest run: 2026-11-30, Python 3.11.2, Linux, PySide6 6.11.3.
 | Check | Command | Result |
 |---|---|---|
 | Environment | `uv sync --reinstall` | ok — also repairs a `.venv/bin/pytest` with a stale shebang (see `AGENTS.md`) |
-| Unit tests | `uv run pytest tests/unit -q` | **757 passed** |
-| Full suite | `uv run pytest -q` | **1034 passed** (≈3 min with `-n auto`; ≈8 min serial on an idle host, up to ~15 min on a loaded one) |
+| Unit tests | `uv run pytest tests/unit -q` | **761 passed** |
+| Full suite | `uv run pytest -q` | **1038 passed** (≈3 min with `-n auto`; ≈8 min serial on an idle host, up to ~15 min on a loaded one) |
 | Lint | `uvx ruff check src tests scripts` | **All checks passed** |
 | Types | `uv run mypy` | **no issues in 34 files** (Qt/asyncua-free modules only, see `[tool.mypy]`) |
 | CI | `.github/workflows/ci.yml` | lint+types, unit on Python 3.11–3.13, full suite on Linux, unit on Windows |
@@ -243,7 +243,7 @@ changes.
 
 Verified:
 
-- **Full-suite runtime varies with host load**: ≈3.5 min idle, up to ~15 min on a loaded machine. All 1034 tests
+- **Full-suite runtime varies with host load**: ≈3.5 min idle, up to ~15 min on a loaded machine. All 1038 tests
   pass; the variance is scheduling/IO contention, not failures.
 - **146 broad `except Exception` handlers** in `src/` (`client_service.py` 10, `write_service.py` 8,
   `type_support.py` 8, `attributes.py` 8, `test_runner.py` 7, `nodeset2.py` 7, `event_service.py` 7, …).

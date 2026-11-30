@@ -664,6 +664,41 @@ def test_data_type_definition_falls_back_to_text_without_a_structure() -> None:
     assert result.changed[0].attributes[0].attribute == "DataTypeDefinition"
 
 
+def test_method_arguments_are_compared_field_by_field() -> None:
+    """A Method's InputArguments differ on their fields under the device tolerance."""
+    reference = _device_snapshot("opc.tcp://old:4840", write_mask="CurrentWrite")
+    candidate = _device_snapshot("opc.tcp://new:4840", write_mask="CurrentWrite")
+    reference.nodes["ns=1;i=7"].node_class = "Method"
+    candidate.nodes["ns=1;i=7"].node_class = "Method"
+    reference.nodes["ns=1;i=7"].method_arguments = [
+        {"name": "Setpoint", "data_type": "i=11", "value_rank": -1, "array_dimensions": [], "description": ""}
+    ]
+    candidate.nodes["ns=1;i=7"].method_arguments = [
+        {"name": "Setpoint", "data_type": "i=12", "value_rank": -1, "array_dimensions": [], "description": ""}
+    ]
+
+    result = compare_address_spaces(reference, candidate, ComparisonConfig(tolerance="device"))
+
+    assert len(result.changed) == 1
+    attributes = {item.attribute for item in result.changed[0].attributes}
+    assert "InputArguments" in attributes
+
+
+def test_method_arguments_unavailable_on_one_side_is_not_comparable() -> None:
+    """An unreadable signature is an unknown, never an empty signature."""
+    reference = _device_snapshot("opc.tcp://old:4840", write_mask="CurrentWrite")
+    candidate = _device_snapshot("opc.tcp://new:4840", write_mask="CurrentWrite")
+    reference.nodes["ns=1;i=7"].node_class = "Method"
+    candidate.nodes["ns=1;i=7"].node_class = "Method"
+    reference.nodes["ns=1;i=7"].method_arguments = []
+    candidate.nodes["ns=1;i=7"].unavailable["InputArguments"] = "could not be read"
+
+    result = compare_address_spaces(reference, candidate, ComparisonConfig(tolerance="device"))
+
+    assert len(result.not_comparable) == 1
+    assert result.not_comparable[0].attributes[0].attribute == "InputArguments"
+
+
 def test_reference_edges_outside_the_download_are_counted_not_reported_as_differences() -> None:
     """A reference to a node outside the subtree is not evidence of a difference."""
     reference = _snapshot("opc.tcp://old:4840", _base_nodes())

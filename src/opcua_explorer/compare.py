@@ -552,6 +552,11 @@ def _attribute_values(
         # definition).
         if record.data_type_definition is not None:
             values["DataTypeDefinition"] = record.data_type_definition
+        # A Method's InputArguments are compared field-by-field when the download
+        # read them; a method whose arguments could not be read is reported as
+        # unavailable (in ``unavailable``) rather than as an empty signature.
+        if record.method_arguments is not None:
+            values["InputArguments"] = record.method_arguments
     return values
 
 

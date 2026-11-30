@@ -10,6 +10,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **Compare method signatures field-by-field.** The `device` tolerance previously compared only a method's
+  `Executable`/`UserExecutable` flags; its `InputArguments` were read on demand for the Write & call page and
+  NodeSet2 export but never as part of a comparison. The download now reads every Method's `InputArguments`
+  (name, DataType, ValueRank, dimensions, description) into a structured, JSON-safe form
+  (`NodeRecord.method_arguments`, read with the device attributes) and the comparison compares them
+  field-by-field. A method whose arguments cannot be read is recorded as unavailable rather than as an empty
+  signature, so a comparison never mistakes "unreadable" for "takes no arguments".
 - **Compare `DataTypeDefinition` field-by-field, not as text.** The `device` tolerance previously compared a
   node's `DataTypeDefinition` as a bounded JSON string, so two definitions that differed only in field order or
   whitespace looked different while a real field change could be hidden by the 600-character truncation. The

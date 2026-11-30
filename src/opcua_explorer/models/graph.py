@@ -155,6 +155,12 @@ class NodeRecord:
     #: readable one). The comparison uses this to compare type definitions
     #: field-by-field instead of as opaque text.
     data_type_definition: dict[str, Any] | None = None
+    #: Structured, JSON-safe form of a Method's ``InputArguments`` (name, DataType,
+    #: ValueRank, dimensions, description), read only when the download enables
+    #: device attributes. ``None`` for a non-Method node or a method whose
+    #: arguments could not be read. The comparison uses this to compare method
+    #: signatures field-by-field.
+    method_arguments: list[dict[str, Any]] | None = None
     #: attribute name -> OPC UA StatusCode name for attributes the server refused
     unavailable: dict[str, str] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
@@ -186,6 +192,7 @@ class NodeRecord:
             "type_definition_name": self.type_definition_name,
             "value": None if self.value is None else self.value.to_dict(),
             "data_type_definition": self.data_type_definition,
+            "method_arguments": self.method_arguments,
             "unavailable_attributes": dict(self.unavailable),
             "device_attributes": dict(self.device_attributes),
             "errors": list(self.errors),
