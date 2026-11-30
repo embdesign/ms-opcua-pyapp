@@ -8,6 +8,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-11-30
+
 ### Added
 
 - **Compare method signatures field-by-field.** The `device` tolerance previously compared only a method's
