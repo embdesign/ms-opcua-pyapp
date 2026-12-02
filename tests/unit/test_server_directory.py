@@ -7,7 +7,7 @@ from asyncua import ua
 
 from opcua_explorer.config import TrustStore
 from opcua_explorer.errors import ConnectionFailedError
-from opcua_explorer.gui.tabs.server_directory_dialog import split_uris
+from opcua_explorer.formatting import split_uris
 from opcua_explorer.models import DiscoveredServer, ServerDiscoveryResult
 from opcua_explorer.opcua import session_setup
 from opcua_explorer.opcua.client_service import OpcUaService

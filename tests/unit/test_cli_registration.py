@@ -53,6 +53,14 @@ def test_every_cli_module_has_an_entry_point() -> None:
 @pytest.mark.parametrize("name,target", sorted(_scripts().items()))
 def test_every_entry_point_resolves_to_a_callable_main(name: str, target: str) -> None:
     module_name, _, attribute = target.partition(":")
+    if module_name.startswith("opcua_explorer.gui"):
+        # The desktop entry point imports PySide6; the unit job runs without the
+        # Qt runtime libraries (libEGL/…), so skip it there. The full-suite job
+        # (Qt installed) still verifies it.
+        try:
+            importlib.import_module("PySide6.QtGui")
+        except ImportError:
+            pytest.skip("Qt runtime libraries are not installed")
     module = importlib.import_module(module_name)
     entry = getattr(module, attribute, None)
     assert callable(entry), f"{name} points at {target}, which is not callable"

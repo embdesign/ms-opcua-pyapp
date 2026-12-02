@@ -195,6 +195,22 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   the log only (the chart keeps following the arriving values) and **Clear notifications** drops the chart with
   the log, because it is the same set of values.
 
+### Fixed
+
+- **CI lint job could not find `ruff`.** The `dev` dependency group did not declare `ruff`, so
+  `uv sync --locked` never installed it and the workflow's `uv run ruff check src tests scripts` failed with
+  `Failed to spawn: ruff` (the local docs used the ephemeral `uvx ruff`, which hid the gap). `ruff>=0.17` is now
+  a dev dependency, `uv.lock` is updated, and the docs use `uv run ruff` to match CI.
+
+- **The unit-test job imported Qt and failed without the Qt runtime libraries.** Two `tests/unit` modules pulled
+  in PySide6: `test_server_directory.py` imported `split_uris` from the FindServers dialog (whose package
+  `__init__` eagerly imports every tab), and `test_cli_registration.py` imports every `[project.scripts]` entry
+  point, including the desktop `opcua_explorer.gui.app:main`. On the `ubuntu-22.04` unit runners that lack
+  `libEGL.so.1` both failed with `ImportError: libEGL.so.1`. `split_uris` is a pure text helper, so it now lives
+  in the Qt-free `formatting.py` (the dialog imports it from there), and the registration test skips the desktop
+  entry point when `PySide6.QtGui` cannot be imported — the full-suite job (Qt installed) still verifies it. The
+  unit suite is Qt-free again, as the CI comment and `AGENTS.md` state.
+
 ## [0.1.2] - 2026-11-22
 
 ### Added

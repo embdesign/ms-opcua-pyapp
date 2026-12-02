@@ -18,7 +18,7 @@ explicit confirmation.
 Completion criteria:
 
 1. Every capability claimed in `README.md` / `PLAN.md` exists in `src/opcua_explorer/` and is covered by a test.
-2. `uv run pytest -q`, `uvx ruff check src tests scripts` and `uv run mypy` are green (CI runs all three).
+2. `uv run pytest -q`, `uv run ruff check src tests scripts` and `uv run mypy` are green (CI runs all three).
 3. Persisted formats (project file, report JSON, CSV columns, NodeSet2) stay versioned and change only with a
    deliberate version bump.
 4. `README.md`, `PLAN.md`, `docs/architecture.md` and `AGENTS.md` agree with the code.
@@ -228,7 +228,7 @@ Latest run: 2026-11-30, Python 3.11.2, Linux, PySide6 6.11.3.
 | Environment | `uv sync --reinstall` | ok — also repairs a `.venv/bin/pytest` with a stale shebang (see `AGENTS.md`) |
 | Unit tests | `uv run pytest tests/unit -q` | **761 passed** |
 | Full suite | `uv run pytest -q` | **1038 passed** (≈3 min with `-n auto`; ≈8 min serial on an idle host, up to ~15 min on a loaded one) |
-| Lint | `uvx ruff check src tests scripts` | **All checks passed** |
+| Lint | `uv run ruff check src tests scripts` | **All checks passed** |
 | Types | `uv run mypy` | **no issues in 34 files** (Qt/asyncua-free modules only, see `[tool.mypy]`) |
 | CI | `.github/workflows/ci.yml` | lint+types, unit on Python 3.11–3.13, full suite on Linux, unit on Windows |
 | Repository hygiene | `git check-ignore -v` on secret/artefact paths | ignored: `.env`, `.env.local`, `*.pem`, `*.der`, `*.key`, `*.p12`, `*.log`, `*.pcap`, `dist/`, `build/`, `*.egg-info/`, `.mypy_cache/`, `htmlcov/`, `.coverage`, `.cache/`, `.vscode/settings.json`; trackable: `examples/*.json`, `uv.lock`, `.vscode/extensions.json` |

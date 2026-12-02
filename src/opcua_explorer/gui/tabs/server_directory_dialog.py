@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...formatting import split_uris
 from ...models import DiscoveredServer, ServerDiscoveryResult
 from ...opcua.client_service import OpcUaService
 from ..async_runner import AsyncRunner
@@ -32,15 +33,6 @@ from .base import TabRuntime
 _logger = logging.getLogger(__name__)
 
 SERVER_ROLE = Qt.UserRole + 41
-
-
-def split_uris(text: str) -> list[str]:
-    """Split an operator-entered filter into application URIs."""
-    separators = [",", ";", "\n", "\t"]
-    parts = [text or ""]
-    for separator in separators:
-        parts = [piece for part in parts for piece in part.split(separator)]
-    return [part.strip() for part in parts if part.strip()]
 
 
 class ServerDirectoryDialog(TabRuntime, QDialog):
