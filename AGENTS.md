@@ -24,7 +24,7 @@ uv sync                                   # create .venv + dev group (use --rein
 uv run pytest -q                           # full suite, 1038 passed (≈8–15 min depending on host load)
 uv run pytest -n auto --dist loadscope     # same suite in parallel (module-scoped qapp stays on one worker)
 uv run pytest tests/unit -q                # fast subset, 761 passed, ~14 s
-uvx ruff check src tests scripts           # clean; config lives in pyproject.toml
+uv run ruff check src tests scripts        # clean; config lives in pyproject.toml
 uv run mypy                                # typing gate for the pure modules ([tool.mypy] in pyproject)
 uv run opcua-explorer                      # launch the GUI
 uv run opcua-export --help                 # headless NodeSet2 export (Qt-free)

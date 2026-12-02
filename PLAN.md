@@ -70,7 +70,7 @@ Recent changes and verification history are in `HANDOFF.md`.
 uv sync
 uv run pytest -q                  # 1038 passed, ~8–15 min
 uv run pytest tests/unit -q       # 761 passed, ~14 s
-uvx ruff check src tests scripts  # clean
+uv run ruff check src tests scripts  # clean
 uv run mypy                       # clean; typing gate for the Qt/asyncua-free modules
 uv run opcua-explorer             # launch the GUI
 uv run opcua-export --help        # headless NodeSet2 export

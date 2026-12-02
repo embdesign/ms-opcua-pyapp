@@ -76,3 +76,17 @@ def format_duration(seconds: float | None) -> str:
     minutes, secs = divmod(remainder, 60)
     clock = f"{hours:02d}:{minutes:02d}:{secs:02d}"
     return f"{days} d {clock}" if days else clock
+
+
+def split_uris(text: str) -> list[str]:
+    """Split an operator-entered filter into non-empty application URIs.
+
+    Accepts the separators an operator is likely to type (comma, semicolon,
+    newline, tab), trims each entry and drops empty ones. Lives here rather than
+    in the FindServers dialog so it can be tested without Qt.
+    """
+    separators = [",", ";", "\n", "\t"]
+    parts = [text or ""]
+    for separator in separators:
+        parts = [piece for part in parts for piece in part.split(separator)]
+    return [part.strip() for part in parts if part.strip()]

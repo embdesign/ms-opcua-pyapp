@@ -45,6 +45,8 @@ dev = [
     "lxml>=5.0",
     # Typing gate over the Qt/asyncua-free modules (`uv run mypy`), see [tool.mypy].
     "mypy==2.4.1",
+    # Lint gate (`uv run ruff check src tests scripts`), see [tool.ruff].
+    "ruff>=0.17",
 ]
 
 [project.scripts]

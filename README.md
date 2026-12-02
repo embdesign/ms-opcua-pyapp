@@ -844,7 +844,7 @@ uv sync
 uv run pytest -q                          # unit + integration (starts a local demo server)
 uv run pytest -n auto --dist loadscope    # parallel run (qapp is module-scoped)
 uv run pytest tests/unit -q               # fast, no network (761 tests, ~14 s)
-uvx ruff check src tests scripts          # lint gate
+uv run ruff check src tests scripts       # lint gate
 uv run mypy                               # typing gate for the Qt/asyncua-free modules
 ```
 
