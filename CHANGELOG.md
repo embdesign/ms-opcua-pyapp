@@ -8,6 +8,40 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- **Headless JSON and CSV snapshots.** `opcua-export --json FILE --csv FILE` writes the same downloaded
+  address-space snapshot through the GUI's shared writers, alongside its NodeSet2 XML output. The new
+  `--no-descriptions` switch provides the same content control as the Export page.
+
+### Fixed
+
+- **NodeSet2 export tolerates a refused attribute.** Devices that answer `BadAttributeIdInvalid` for a standard
+  attribute the XML exporter reads (`EventNotifier`, `IsAbstract`, `AccessLevel`, `UserAccessLevel`,
+  `Historizing`, `Executable`, `UserExecutable`) no longer abort the whole export: the attribute is written with
+  the UANodeSet schema default. A `Variable` that does not expose `DataType` — asyncua reads it through
+  `read_data_type()`, so a non-conformant server aborts the export there too — is written with the `DataType`
+  recorded during the download, or `BaseDataType` (i=24) when the server never exposed it. Every substitution is
+  listed in the export limitations; attributes without any substitute still fail with the node and attribute
+  named.
+- **NodeSet2 export reports progress and can be cancelled.** The tree is now built node by node, so the status
+  line advances through `Wrote 250/3242 node(s)` instead of showing one line for the whole run, and the Export
+  page's *Cancel* button cancels the running export (it previously cancelled only the download while looking
+  enabled during an export).
+- **Honest download status on the Export page.** An interrupted download is now reported as *incomplete* —
+  naming the recorded error, the nodes/references that were collected and the nodes that could not be
+  browsed — instead of "Download complete.". A lost session also names the batch/reference bounds that avoid
+  devices which close the connection on large Browse responses. The live counters are cleared when a new
+  download starts and show the final totals when it ends.
+- **GUI export dispatch.** Address-space JSON/CSV, functional-test JSON/HTML and comparison JSON/HTML exports
+  now run their blocking writers through the asynchronous file-call API instead of trying to await their result
+  objects. End-to-end tests now click each export path and verify the written document.
+- **An empty NodeSet2 selection says why.** When no node outside namespace 0 was selected, the message now names
+  the snapshot size, how many nodes lay outside namespace 0, and whether the download was cancelled, stopped at a
+  limit or did not finish — instead of only reporting the refusal.
+- **Export format documentation.** The JSON snapshot schema is documented as version 3 (versions 1 and 2 remain
+  readable), and the headless JSON/CSV options are described explicitly.
+
 ## [0.1.3] - 2026-11-30
 
 ### Added

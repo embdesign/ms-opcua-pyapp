@@ -649,19 +649,12 @@ class CompareTab(QWidget):
         target = Path(path)
         result = self._result
         self.status_label.setText(f"Writing {target.name}…")
+        writer = write_comparison_html if kind == "html" else write_comparison_json
 
-        if kind == "html":
-
-            def job() -> Any:
-                return write_comparison_html(result, target)
-
-        else:
-
-            def job() -> Any:
-                return write_comparison_json(result, target)
-
-        self._runner.submit(
-            job,
+        self._runner.submit_call(
+            writer,
+            result,
+            target,
             on_done=lambda report: self._on_export_done(report, target),
             on_error=lambda message: self._show_error(f"Writing the report failed: {message}"),
         )

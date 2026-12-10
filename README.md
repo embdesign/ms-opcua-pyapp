@@ -214,6 +214,12 @@ uv run opcua-explorer
    compare two devices with the `device` tolerance). *Export coverage* lists exactly
    what was collected, which options were off and what a snapshot can never contain. Then **Export JSON…**,
    **Export CSV…** or **Export NodeSet2…**.
+
+   A download that a limit stops, that you cancel, or that an error interrupts is reported as an
+   **incomplete** snapshot with its reason and the counts that were collected — never as "complete". If the
+   server closed the session while browsing, the status line also names the bounds that usually avoid it: a
+   smaller *Nodes per Browse request* (for example 10), one *Concurrent requests* and a *References per node*
+   bound (for example 50).
 6. **Tests** tab: optionally put a variable NodeId (e.g. `ns=2;s=Temperature`) in *Variable node*, press
    **Run tests**. Eleven checks run against the existing session; select a row to see StatusCodes and
    measurements, then **Export JSON report…** or **Export HTML report…**. Leave the variable empty and one is
@@ -422,7 +428,7 @@ second, Qt-free front end: it owns its own event loop and calls the very same `O
 
 ## 7. Export formats
 
-**JSON** (`format_version` 1) — canonical document:
+**JSON** (`format_version` 3; versions 1 and 2 remain readable) — canonical document:
 
 * `nodes` is an object keyed by session NodeId string, one entry per node with node class, browse/display name,
   description, data type (NodeId **and** resolved name), value rank, array dimensions, access levels,
@@ -485,12 +491,14 @@ instead of being written (covered by the integration tests).
 
 ### Headless export: the `opcua-export` command
 
-The GUI is not required to write a NodeSet2 file. `opcua-export` is a Qt-free command that drives exactly the same
-code as the **Export** tab — same session handling, same bounded traversal, same dependency closure, same writer
-and same self-validation — so a scripted export and a GUI export cannot differ:
+The GUI is not required to write export files. `opcua-export` is a Qt-free command that drives exactly the same
+code as the **Export** tab — same session handling, same bounded traversal, same JSON/CSV writers, same NodeSet2
+dependency closure, writer and self-validation — so a scripted export and a GUI export cannot differ:
 
 ```bash
 uv run opcua-export --endpoint opc.tcp://192.168.1.100:4840 --output PSU8600.NodeSet2.xml
+uv run opcua-export --endpoint opc.tcp://192.168.1.100:4840 --output PSU8600.NodeSet2.xml \
+  --json PSU8600.json --csv PSU8600.csv
 ```
 
 The command word is optional (`opcua-export export …` works too) and `--endpoint` / `--help` list every option.
@@ -498,11 +506,14 @@ Frequently used ones:
 
 | Option | Meaning |
 |---|---|
-| `--output FILE` | Destination; default `<host>-<port>.NodeSet2.xml` in the working directory |
+| `--output FILE` | NodeSet2 destination; default `<host>-<port>.NodeSet2.xml` in the working directory |
+| `--json FILE`, `--csv FILE` | Also write the same downloaded snapshot as versioned JSON or flat CSV |
 | `--node NODEID` (repeatable) | Start node(s); default `i=85` (Objects). Parents are added as dependencies |
 | `--namespace INDEX` (repeatable) | Keep only these namespaces; namespace 0 is always kept because the type system lives there |
 | `--max-nodes N`, `--max-depth N` | Bounds, `0` = unlimited (default: 20 000 nodes) |
 | `--values` | Also read variable values (off by default) |
+| `--no-descriptions` | Do not read node descriptions (included by default) |
+| `--device-attributes` | Also read device-behaviour attributes for JSON/CSV and device-tolerance comparison |
 | `--no-dependencies` | Skip parent/type collection — the file will usually not import |
 | `--max-dependencies N`, `--schema XSD` | Dependency budget and optional XSD validation |
 | `--manifest FILE` | JSON result document (counts, namespaces, missing dependencies, unsupported DataTypes, validation) |

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from .models import (
     CONDITION_ACTION_METHODS,
+    AddressSpace,
     ConnectionInfo,
     DiscoveryResult,
     TestConfig,
@@ -492,3 +493,63 @@ def connection_diagnostics_text(
     else:
         lines.append(_NOT_CONNECTED_HINT)
     return "\n".join(lines)
+
+
+#: Shown when a download lost its session. Some devices close the connection instead of
+#: answering a Browse request whose response is too large; the operator can work around
+#: that with the bounds the dialog already offers.
+DOWNLOAD_SESSION_LOSS_HINT = (
+    "Some devices close the session when one Browse request carries too many nodes or references. "
+    "Lower 'Nodes per Browse request' (for example 10), set 'Concurrent requests' to 1 and "
+    "'References per node' to 50, then download again."
+)
+
+#: Error words that mean the session/transport failed (rather than a rejected request).
+_SESSION_LOSS_MARKERS = (
+    "disconnect",
+    "connection",
+    "communication",
+    "timeout",
+    "timed out",
+    "reset",
+    "closed",
+    "socket",
+    "abort",
+)
+
+
+def _session_was_lost(reason: str) -> bool:
+    text = reason.lower()
+    return any(marker in text for marker in _SESSION_LOSS_MARKERS)
+
+
+def download_status_text(snapshot: AddressSpace) -> str:
+    """One-line outcome of a download, shown by the Export page.
+
+    A partial snapshot is never described as complete: the line names the reason
+    (cancelled, an error, a limit) and the counts that were actually collected, so
+    an aborted download cannot be mistaken for a finished one.
+    """
+    nodes = len(snapshot.nodes)
+    references = len(snapshot.references)
+    if snapshot.cancelled:
+        return (
+            f"Download cancelled before it finished: {nodes} node(s) and {references} reference(s) "
+            "collected (partial snapshot)."
+        )
+    if snapshot.errors:
+        reason = snapshot.errors[0].rstrip(".")
+        detail = f"{nodes} node(s) and {references} reference(s) were collected"
+        failed = len(snapshot.inaccessible)
+        if failed:
+            detail += f"; {failed} node(s) could not be browsed"
+        text = f"Download incomplete: {reason}. {detail} (partial snapshot)."
+        if _session_was_lost(reason):
+            text += " " + DOWNLOAD_SESSION_LOSS_HINT
+        return text
+    if snapshot.limits_hit:
+        return (
+            f"Download stopped at its limit(s) ({', '.join(snapshot.limits_hit)}): {nodes} node(s) and "
+            f"{references} reference(s) collected (partial snapshot)."
+        )
+    return f"Download complete: {nodes} node(s) and {references} reference(s)."

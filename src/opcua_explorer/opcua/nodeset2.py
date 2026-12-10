@@ -596,7 +596,177 @@ def _exporter_limitations(written_classes: set[str], skipped_views: list[str]) -
 # ---------------------------------------------------------------------------
 
 
-async def _inject_argument_values(client: Any, exporter: Any, node_ids: list[str]) -> tuple[int, list[str]]:
+def _nothing_to_write_message(
+    snapshot: AddressSpace, *, non_zero_nodes: int, unsupported_data_types: int
+) -> str:
+    """Explain an empty NodeSet2 selection instead of only stating the refusal.
+
+    A snapshot that holds only namespace-0 nodes is usually the result of a download
+    that stopped early (session lost, cancelled, limit), so the message names that
+    cause. Otherwise the namespace filter really did exclude every model node.
+    """
+    text = (
+        "Nothing to write: no node outside namespace 0 was selected for the NodeSet2 file "
+        f"(the snapshot holds {len(snapshot.nodes)} node(s), {non_zero_nodes} outside namespace 0"
+    )
+    if unsupported_data_types:
+        text += f", {unsupported_data_types} custom DataType(s) without a definition excluded"
+    text += ")."
+    if snapshot.cancelled:
+        text += (
+            " The download was cancelled, so the model may simply not have been reached; "
+            "download again before exporting."
+        )
+    elif snapshot.errors:
+        text += (
+            f" The download did not finish ({snapshot.errors[0].rstrip('.')}), so the model may simply "
+            "not have been reached; download again before exporting."
+        )
+    elif snapshot.limits_hit:
+        text += (
+            f" The download stopped at its limit(s) ({', '.join(snapshot.limits_hit)}); raise them and "
+            "download again."
+        )
+    else:
+        text += (
+            " Check the namespace filter (namespace 0 is kept only for the standard type system) and "
+            "the download start node."
+        )
+    return text
+
+
+#: UANodeSet schema defaults of the attributes asyncua's XML exporter reads with
+#: ``raise_on_bad_status=True``. A device that answers ``BadAttributeIdInvalid`` for
+#: one of them would otherwise abort the whole export; omitting the attribute is
+#: exactly what the schema already means, so the default is written and reported.
+_SCHEMA_DEFAULT_ATTRIBUTES: dict[str, Any] = {
+    "EventNotifier": 0,
+    "IsAbstract": False,
+    "AccessLevel": 1,  # CurrentRead
+    "UserAccessLevel": 1,
+    "Historizing": False,
+    "Executable": True,
+    "UserExecutable": True,
+}
+
+
+#: OPC UA BaseDataType: the only honest statement about a variable whose server does
+#: not expose its ``DataType`` attribute (non-conformant, but seen in the field).
+_BASE_DATA_TYPE = 24
+
+#: ``(node_id, attribute, status, substitute)`` for every attribute that could not be
+#: read and was replaced.
+DefaultNote = Callable[[str, str, str, str], None]
+
+
+class _TolerantNode:
+    """Node proxy that substitutes a value for an attribute the server refuses.
+
+    The exporter reads some attributes with ``raise_on_bad_status=True``; one refusal
+    would otherwise abort the whole export. A schema default (or, for ``DataType``,
+    the value recorded during the download and BaseDataType as the last resort) is
+    written instead and reported. Everything else is delegated to the real node, so
+    an attribute that cannot be replaced still fails the export.
+    """
+
+    __slots__ = ("_node", "_on_default", "_data_type", "last_refusal")
+
+    def __init__(self, node: Any, on_default: DefaultNote, *, data_type: str | None = None) -> None:
+        self._node = node
+        self._on_default = on_default
+        self._data_type = data_type
+        #: ``(attribute, status)`` of the most recent refusal without a substitute.
+        self.last_refusal: tuple[str, str] | None = None
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._node, name)
+
+    async def read_attribute(
+        self, attr: Any, indexrange: Any = None, raise_on_bad_status: bool = True
+    ) -> Any:
+        try:
+            return await self._node.read_attribute(attr, indexrange, raise_on_bad_status)
+        except ua.UaStatusCodeError as exc:
+            attribute = ua.AttributeIds(attr).name if isinstance(attr, int) else str(attr)
+            default = _SCHEMA_DEFAULT_ATTRIBUTES.get(attribute)
+            if default is None or not raise_on_bad_status:
+                self.last_refusal = (attribute, str(exc))
+                raise
+            node_id = self._node.nodeid.to_string()
+            self._on_default(node_id, attribute, str(exc), "the NodeSet2 schema default")
+            _logger.info("NodeSet2: %s refuses %s; writing the schema default", node_id, attribute)
+            value = ua.DataValue(ua.Variant(default))
+            value.StatusCode = ua.StatusCode()
+            return value
+
+    async def read_data_type(self) -> Any:
+        """The variable's DataType, or a recorded/BaseDataType value when refused."""
+        try:
+            return await self._node.read_data_type()
+        except ua.UaStatusCodeError as exc:
+            node_id = self._node.nodeid.to_string()
+            fallback = ua.NodeId(_BASE_DATA_TYPE)
+            note = "BaseDataType (i=24)"
+            if self._data_type:
+                try:
+                    fallback = ua.NodeId.from_string(self._data_type)
+                    note = f"the DataType recorded during the download ({self._data_type})"
+                except Exception:  # pragma: no cover - recorded values are NodeId strings
+                    pass
+            self._on_default(node_id, "DataType", str(exc), note)
+            _logger.info("NodeSet2: %s refuses DataType; writing %s", node_id, note)
+            return fallback
+
+
+async def _build_etree_with_progress(
+    exporter: Any, nodes: list[Any], *, progress: ProgressCallback | None
+) -> None:
+    """Build the XML tree node by node so a long export keeps reporting progress.
+
+    ``XmlExporter.build_etree`` does the same work in one call and reports nothing,
+    so an export of a few thousand nodes on a slow device looks frozen. The two
+    private helpers are part of the pinned asyncua 2.1.0 API (see
+    ``_inject_argument_values``); the plain method is used if they ever change.
+    """
+    total = len(nodes)
+    if not (hasattr(exporter, "_add_namespaces") and hasattr(exporter, "_add_alias_els")):
+        await exporter.build_etree(nodes)
+        return
+    await exporter._add_namespaces(nodes, False)  # noqa: SLF001 - pinned API
+    step = max(1, min(25, total // 50 or 1))
+    for position, node in enumerate(nodes, start=1):
+        try:
+            await exporter.node_to_etree(node)
+        except ua.UaStatusCodeError as exc:
+            refusal = getattr(node, "last_refusal", None)
+            attribute = refusal[0] if refusal else "an attribute"
+            raise ExportError(
+                f"Could not write {node.nodeid.to_string()}: the server refused {attribute} for this node "
+                f"({exc}). No attribute in a NodeSet2 node element is optional, so the export stops here; "
+                "exclude that node with the namespace filter or a different start node and export again."
+            ) from exc
+        if progress is not None and (position % step == 0 or position == total):
+            try:
+                progress(
+                    TraversalProgress(
+                        phase="writing",
+                        message=f"Wrote {position}/{total} node(s)",
+                        nodes_collected=position,
+                        nodes_browsed=position,
+                    )
+                )
+            except Exception:  # pragma: no cover - GUI callback must not break the export
+                _logger.debug("NodeSet2 progress callback failed", exc_info=True)
+    exporter._add_alias_els()  # noqa: SLF001 - pinned API
+
+
+async def _inject_argument_values(
+    client: Any,
+    exporter: Any,
+    node_ids: list[str],
+    *,
+    on_default: DefaultNote | None = None,
+) -> tuple[int, list[str]]:
     """Write InputArguments/OutputArguments values even when value export is disabled.
 
     A method without its argument metadata is declared but not callable, so these
@@ -623,7 +793,10 @@ async def _inject_argument_values(client: Any, exporter: Any, node_ids: list[str
         try:
             helper_root = helper.etree.getroot()
             before = len(helper_root)
-            await helper.node_to_etree(client.get_node(node_id))
+            node = client.get_node(node_id)
+            if on_default is not None:
+                node = _TolerantNode(node, on_default)
+            await helper.node_to_etree(node)
             if len(helper_root) <= before:
                 problems.append(f"{node_id}: exporter produced no element")
                 continue
@@ -666,6 +839,7 @@ async def export_nodeset2(
     )
     emit_ids = await collector.collect()
 
+    non_zero_nodes = sum(1 for meta in collector.meta.values() if meta.namespace_index != 0)
     custom_data_types = [
         node_id
         for node_id, meta in collector.meta.items()
@@ -687,7 +861,9 @@ async def export_nodeset2(
 
     if not emit_ids:
         raise ExportError(
-            "Nothing to write: no nodes in a non-zero namespace were selected for the NodeSet2 file."
+            _nothing_to_write_message(
+                snapshot, non_zero_nodes=non_zero_nodes, unsupported_data_types=len(unsupported)
+            )
         )
 
     snapshot_ids = set(snapshot.nodes)
@@ -706,12 +882,35 @@ async def export_nodeset2(
             _logger.debug("NodeSet2 progress callback failed", exc_info=True)
 
     exporter = XmlExporter(client, export_values=settings.include_values)
-    await exporter.build_etree([client.get_node(node_id) for node_id in emit_ids])
+    defaulted: list[dict[str, str]] = []
+
+    def note_default(node_id: str, attribute: str, status: str, substitute: str) -> None:
+        defaulted.append(
+            {
+                "node_id": node_id,
+                "attribute": attribute,
+                "status": status,
+                "substitute": substitute,
+            }
+        )
+
+    def recorded_data_type(node_id: str) -> str | None:
+        record = snapshot.nodes.get(node_id)
+        if record is not None and record.data_type:
+            return record.data_type
+        meta = collector.meta.get(node_id)
+        return meta.data_type if meta is not None else None
+
+    wrapped = [
+        _TolerantNode(client.get_node(node_id), note_default, data_type=recorded_data_type(node_id))
+        for node_id in emit_ids
+    ]
+    await _build_etree_with_progress(exporter, wrapped, progress=progress)
     argument_values_written = 0
     argument_problems: list[str] = []
     if not settings.include_values:
         argument_values_written, argument_problems = await _inject_argument_values(
-            client, exporter, collector.argument_property_nodes(emit_ids)
+            client, exporter, collector.argument_property_nodes(emit_ids), on_default=note_default
         )
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -764,6 +963,15 @@ async def export_nodeset2(
         limitations.append(
             f"{len(unsupported)} custom DataType(s) without a DataTypeDefinition were not written; variables "
             "typed by them keep a DataType reference to a node outside the file."
+        )
+    if defaulted:
+        names = ", ".join(
+            f"{item['node_id']} {item['attribute']} → {item['substitute']}" for item in defaulted[:5]
+        )
+        suffix = ", …" if len(defaulted) > 5 else ""
+        limitations.append(
+            f"{len(defaulted)} attribute(s) could not be read from the server (for example because it answers "
+            f"BadAttributeIdInvalid) and were replaced: {names}{suffix}."
         )
     if collector.budget_exhausted:
         limitations.append("The dependency budget was reached; some dependencies were not collected.")

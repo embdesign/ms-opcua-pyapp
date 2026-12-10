@@ -768,8 +768,10 @@ class TestsTab(QWidget):
         target = Path(path)
         self.status_label.setText(f"Writing {target.name}…")
         writer = write_json_report if kind == "json" else write_html_report
-        self._export_handle = self._runner.submit(
-            lambda: writer(run, target),
+        self._export_handle = self._runner.submit_call(
+            writer,
+            run,
+            target,
             on_done=lambda result: self._on_export_done(result, target),
             on_error=lambda message: self._show_error(f"Writing the report failed: {message}"),
         )

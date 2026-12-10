@@ -7,6 +7,7 @@ with a hand-built result, then one end-to-end run with two connected sessions.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from pathlib import Path
 from typing import Any
@@ -180,6 +181,42 @@ def test_tab_reports_an_equal_result_without_rows(qapp) -> None:
         assert tab.warnings_label.isVisible() is False
     finally:
         tab.deleteLater()
+
+
+def test_tab_exports_json_and_html_reports(qapp, tmp_path, monkeypatch) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    runner = AsyncRunner()
+    runner.start()
+    tab = CompareTab(runner)
+    try:
+        tab.apply_result(_result())
+        for kind in ("json", "html"):
+            target = tmp_path / f"comparison.{kind}"
+            monkeypatch.setattr(
+                QFileDialog,
+                "getSaveFileName",
+                lambda *args, _target=target, **kwargs: (str(_target), ""),
+            )
+            tab._export(kind)
+            deadline = time.monotonic() + 20
+            while not target.exists() and time.monotonic() < deadline:
+                qapp.processEvents()
+                time.sleep(0.03)
+            qapp.processEvents()
+            assert target.is_file(), tab.status_label.text()
+            assert "Wrote" in tab.status_label.text()
+
+        document = json.loads((tmp_path / "comparison.json").read_text(encoding="utf-8"))
+        assert document["format"] == "opcua-comparison"
+        assert document["difference_count"] == 3
+        assert len(document["differences"]) == 3
+        assert "OPC UA address-space comparison" in (tmp_path / "comparison.html").read_text(
+            encoding="utf-8"
+        )
+    finally:
+        tab.deleteLater()
+        runner.stop()
 
 
 def test_compare_all_values_checkbox_drives_both_configs(qapp) -> None:

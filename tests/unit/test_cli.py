@@ -98,6 +98,15 @@ def test_values_flag_reaches_download_and_nodeset_config() -> None:
     assert cli.nodeset_config_from_args(args).include_values is True
 
 
+def test_snapshot_output_flags_and_description_switch_map_to_the_shared_config() -> None:
+    args = _args("--json", "space.json", "--csv", "space.csv", "--no-descriptions")
+
+    assert args.json == "space.json"
+    assert args.csv == "space.csv"
+    assert cli.traversal_config_from_args(args).include_description is False
+    assert cli.traversal_config_from_args(_args()).include_description is True
+
+
 def test_nodeset_flags_map_to_the_shared_config() -> None:
     args = _args("--no-dependencies", "--max-dependencies", "0", "--schema", " ua.xsd ", "--no-pretty")
     config = cli.nodeset_config_from_args(args)

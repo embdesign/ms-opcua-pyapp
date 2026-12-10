@@ -1,12 +1,12 @@
 """JSON address-space export.
 
-Schema (``format_version`` 1)
+Schema (``format_version`` 3)
 -----------------------------
 ::
 
     {
       "format": "opcua-address-space-snapshot",
-      "format_version": 1,
+      "format_version": 3,
       "generator": {...},
       "generated_at_utc": "...,",
       "source": {"endpoint_url": ..., "connection": {...}, "download_roots": [...],

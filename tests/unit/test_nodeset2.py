@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
+from asyncua import ua
 
+from opcua_explorer.errors import ExportError
 from opcua_explorer.models import AddressSpace, NodeRecord
 from opcua_explorer.opcua.nodeset2 import (
     NodeSet2Config,
     NodeSet2Result,
     NodeSetDependencyCollector,
     ValidationResult,
+    _build_etree_with_progress,
     _exporter_limitations,
     _inspect_nodeset,
+    _nothing_to_write_message,
     _structural_validation,
+    _TolerantNode,
     _validate_schema,
 )
 
@@ -244,6 +250,142 @@ def test_validation_status_reflects_schema_outcome():
     assert ValidationResult(schema_valid=False, schema_attempted=True).status == "invalid"
     assert ValidationResult(structural_errors=["boom"]).status == "invalid"
     assert ValidationResult(well_formed=False).status == "invalid"
+
+
+def test_nothing_to_write_names_an_incomplete_download():
+    snapshot = AddressSpace(
+        endpoint_url="opc.tcp://device:4840",
+        nodes={"i=85": NodeRecord(node_id="i=85", node_class="Object")},
+    )
+    snapshot.errors.append("ConnectionError: client is disconnected")
+
+    message = _nothing_to_write_message(snapshot, non_zero_nodes=0, unsupported_data_types=0)
+
+    assert message.startswith("Nothing to write")
+    assert "1 node(s), 0 outside namespace 0" in message
+    assert "did not finish" in message
+    assert "client is disconnected" in message
+
+
+def test_nothing_to_write_points_at_the_namespace_filter_for_a_finished_download():
+    snapshot = AddressSpace(
+        endpoint_url="opc.tcp://device:4840",
+        nodes={"i=85": NodeRecord(node_id="i=85", node_class="Object")},
+    )
+
+    message = _nothing_to_write_message(snapshot, non_zero_nodes=3, unsupported_data_types=2)
+
+    assert "3 outside namespace 0" in message
+    assert "2 custom DataType(s)" in message
+    assert "namespace filter" in message
+    assert "did not finish" not in message
+
+
+class _RefusingNode:
+    """A node that answers ``BadAttributeIdInvalid`` for one attribute."""
+
+    def __init__(self, refusing: str) -> None:
+        self.nodeid = ua.NodeId(1, 2)
+        self._refusing = refusing
+
+    async def read_attribute(self, attr, indexrange=None, raise_on_bad_status=True):
+        name = ua.AttributeIds(attr).name
+        if name == self._refusing and raise_on_bad_status:
+            raise ua.UaStatusCodeError(ua.StatusCodes.BadAttributeIdInvalid)
+        return ua.DataValue(ua.Variant(0))
+
+
+def test_a_refused_attribute_is_written_with_the_schema_default():
+    calls: list[tuple[str, str, str]] = []
+    proxy = _TolerantNode(
+        _RefusingNode("AccessLevel"), lambda nid, attr, _status, substitute: calls.append((nid, attr, substitute))
+    )
+
+    value = asyncio.run(proxy.read_attribute(ua.AttributeIds.AccessLevel))
+
+    assert value.Value.Value == 1  # CurrentRead, the UANodeSet default
+    assert value.StatusCode.is_good()
+    assert calls == [("ns=2;i=1", "AccessLevel", "the NodeSet2 schema default")]
+
+
+class _NoDataTypeNode:
+    """A Variable whose server does not expose the DataType attribute."""
+
+    def __init__(self) -> None:
+        self.nodeid = ua.NodeId(15858, 3)
+
+    async def read_data_type(self):
+        raise ua.UaStatusCodeError(ua.StatusCodes.BadAttributeIdInvalid)
+
+
+def test_a_refused_data_type_becomes_base_data_type():
+    notes: list[tuple[str, ...]] = []
+    proxy = _TolerantNode(_NoDataTypeNode(), lambda *args: notes.append(args))
+
+    value = asyncio.run(proxy.read_data_type())
+
+    assert value == ua.NodeId(24)
+    assert notes[0][1] == "DataType"
+    assert "BaseDataType" in notes[0][3]
+
+
+def test_a_refused_data_type_prefers_the_value_recorded_during_the_download():
+    notes: list[tuple[str, ...]] = []
+    proxy = _TolerantNode(_NoDataTypeNode(), lambda *args: notes.append(args), data_type="i=11")
+
+    assert asyncio.run(proxy.read_data_type()) == ua.NodeId(11)
+    assert "recorded during the download" in notes[0][3]
+
+
+def test_an_attribute_without_a_schema_default_still_fails():
+    proxy = _TolerantNode(_RefusingNode("BrowseName"), lambda *args: None)
+
+    with pytest.raises(ua.UaStatusCodeError):
+        asyncio.run(proxy.read_attribute(ua.AttributeIds.BrowseName))
+
+
+def test_the_tolerant_node_delegates_everything_else():
+    node = _RefusingNode("AccessLevel")
+
+    proxy = _TolerantNode(node, lambda *args: None)
+
+    assert proxy.nodeid == node.nodeid
+    assert asyncio.run(proxy.read_attribute(ua.AttributeIds.Historizing)).Value.Value == 0
+
+
+class _StubExporter:
+    """The two private helpers plus ``node_to_etree`` that the builder calls."""
+
+    async def _add_namespaces(self, nodes, add_all_namespaces=False):
+        return None
+
+    def _add_alias_els(self):
+        return None
+
+    async def node_to_etree(self, node):
+        await node.read_attribute(ua.AttributeIds.DisplayName)
+
+
+def test_the_tree_builder_reports_progress_per_node():
+    nodes = [_TolerantNode(_RefusingNode(""), lambda *args: None) for _ in range(3)]
+    updates = []
+
+    asyncio.run(_build_etree_with_progress(_StubExporter(), nodes, progress=updates.append))
+
+    assert updates
+    assert updates[-1].nodes_collected == 3
+    assert "3/3 node(s)" in updates[-1].message
+
+
+def test_a_refused_mandatory_attribute_names_the_node_and_attribute():
+    proxy = _TolerantNode(_RefusingNode("DisplayName"), lambda *args: None)
+
+    with pytest.raises(ExportError) as excinfo:
+        asyncio.run(_build_etree_with_progress(_StubExporter(), [proxy], progress=None))
+
+    message = str(excinfo.value)
+    assert "ns=2;i=1" in message
+    assert "DisplayName" in message
 
 
 def test_result_summary_reports_limitations():

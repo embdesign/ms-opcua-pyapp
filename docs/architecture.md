@@ -582,10 +582,12 @@ Validation is explicit about what ran: the file is re-parsed (well-formedness), 
 path is given *and* `lxml` is installed (`ValidationResult.status` = `not-validated` / `valid` / `invalid`).
 
 The same pipeline is available without Qt as `opcua-export` (`cli.py`): argument parsing decides the
-`TraversalConfig` and `NodeSet2Config`, `OpcUaService.download()` and `export_nodeset2()` do the work, and the
-CLI only prints `NodeSet2Result.summary_text()` and optionally writes `to_dict()`. Certificate approval is the
-same explicit decision as in the GUI, expressed as an existing trust-store entry, `--trust-server-certificate`
-or a `--server-certificate` file whose SHA-256 must equal the advertised certificate.
+`TraversalConfig` and `NodeSet2Config`, `OpcUaService.download()` collects one snapshot, and the shared
+`export_json()` / `export_csv()` writers optionally persist it before `export_nodeset2()` writes the XML. The
+CLI prints `NodeSet2Result.summary_text()` and optionally writes its `to_dict()` manifest. Certificate approval
+is the same explicit decision as in the GUI, expressed as an existing trust-store entry,
+`--trust-server-certificate` or a `--server-certificate` file whose SHA-256 must equal the advertised
+certificate.
 
 `opcua-compare` (`cli_compare.py`) follows the same rule for a different question: it reuses the connection,
 traversal and certificate-approval helpers of `cli.py`, downloads both snapshots through
@@ -602,10 +604,10 @@ The tolerance ladder is monotonic: `functional` (model attributes) ⊂ `strict` 
 restrictions, role permissions, method executable flags). The device level is why
 `TraversalConfig.include_device_attributes` exists: those attributes are read into
 `NodeRecord.device_attributes` (as text) only when a download asks for them, so an ordinary export stays
-small. `attributes.device_specs_for()` excludes everything `specs_for()` already reads, so every attribute
-is read exactly once; the JSON document keeps the map (`format_version` 2, version 1 still loads) and the
-comparison reports `device_attributes_compared: false` plus a warning when a side was downloaded without it —
-"not looked at" is never reported as equality.
+small. `attributes.device_specs_for()` excludes everything `attributes.specs_for()` already reads, so every attribute
+is read exactly once; the JSON document keeps the map and structured type/method metadata (`format_version` 3,
+versions 1 and 2 still load) and the comparison reports `device_attributes_compared: false` plus a warning when
+a side was downloaded without it — "not looked at" is never reported as equality.
 
 The reference comparison mirrors the same honesty rule: an edge is comparable only when both of its endpoints
 are nodes of that snapshot, and the rest are counted in `reference_edges_not_compared` and named in a warning
