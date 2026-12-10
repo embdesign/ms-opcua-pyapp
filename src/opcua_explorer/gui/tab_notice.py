@@ -11,6 +11,7 @@ page solves that the same way:
 * :class:`OptionsRow` keeps secondary controls out of the working area until they
   are asked for. A collapsed row must never shape a request silently, so the
   toggle **names the non-default options it is hiding** (`Options (average) ▸`).
+  Its label is literal text: a `&` is displayed instead of becoming a Qt mnemonic.
 
 Both are layout-only: nothing here sends, reads or decides.
 """
@@ -121,7 +122,10 @@ class OptionsRow:
         self._refresh()
 
     def _refresh(self) -> None:
-        self.toggle.setText(self.toggle_text())
+        # The label is literal text: a single "&" would become a keyboard mnemonic
+        # (and disappear), so the button text doubles it. ```toggle_text`` keeps the
+        # plain label for tests and tooltips.
+        self.toggle.setText(self.toggle_text().replace("&", "&&"))
         if self._summary and not self.toggle.isChecked():
             self.toggle.setToolTip(f"{self._label} in effect: {self._summary}.")
         else:

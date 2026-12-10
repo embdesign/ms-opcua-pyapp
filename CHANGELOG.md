@@ -10,12 +10,60 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **The comparison states each side's start NodeIds and warns when they differ.** `ComparisonResult` carries
+  `reference_roots` / `candidate_roots`, taken from the new `AddressSpace.download_roots` — the scope a side was
+  *requested* from, kept apart from the structural `roots` that a model file derives — so a saved JSON export and
+  a live download are both covered. The document gains `download_roots` in its `reference`/`candidate` blocks
+  (**version 4**), and `summary_text()`, the HTML report and the Compare tab headline name them. Comparing a
+  live download from the default `i=85` (Objects) with a snapshot exported from `i=84` (Types) used to look like
+  hundreds of node differences on one device; it now carries a warning that says a subtree only one side reached
+  is a scope difference, not a device difference.
+- **“No dimensions” is no longer reported as an unknown.** A non-array Variable has no `ArrayDimensions`: a
+  device answers `BadAttributeIdInvalid`, a JSON export records `null` and a NodeSet2 file omits the attribute.
+  `compare._attribute_differs()` treats those three as the same statement, so a NodeSet2 model compared with its
+  device no longer produces one *not comparable* row per scalar variable (1007 rows on the lab device), while
+  real dimensions are still compared exactly. `nodeset2_loader` documents that an absent `ArrayDimensions` stays
+  *not stated* rather than being read as an empty list.
+- **Namespace scope for the comparison.** `ComparisonConfig.excluded_namespace_uris` (Compare tab *Namespace
+  scope*, `opcua-compare --exclude-namespace`) leaves whole namespaces out of **both** sides before matching, so
+  a namespace's nodes can be neither *missing* nor *extra*. This is the only way to leave namespace 0 out: the
+  download's `namespace_filter` always keeps it, and a saved file is never downloaded. The result always names
+  the excluded URIs and counts the nodes that were not compared (`namespace_scope` in the document, since
+  version 3), so “no difference found” states which namespaces it covers. It also makes a saved NodeSet2 model
+  and a full JSON snapshot comparable: a NodeSet2 file never carries the namespace‑0 instances.
+- **Download pacing in the Compare tab.** *Concurrent Browse requests*, *Nodes per Browse request* and a
+  wall-clock *Time limit per download* are operator controls instead of fixed defaults. Lowering the first two is
+  what makes a throttling device comparable: it answers `BadTooManyOperations`/`BadServerTooBusy` or times out,
+  and one failed Browse marks every node of its batch as *not comparable*, which then looks like a difference in
+  the model. The time limit applies to each side separately and is off by default; a side that exceeds it is
+  discarded (`DownloadTimeLimitExceeded`, naming the side) and no comparison is produced, because a truncated
+  side would report its unvisited nodes as differences.
 - **Headless JSON and CSV snapshots.** `opcua-export --json FILE --csv FILE` writes the same downloaded
   address-space snapshot through the GUI's shared writers, alongside its NodeSet2 XML output. The new
   `--no-descriptions` switch provides the same content control as the Export page.
 
+### Changed
+
+- **The Compare tab leaves the working area to the result.** *Tolerance* and *Namespace scope* stay visible
+  because they define what “equal” means; the start NodeIds, node budget, download pacing and the advanced
+  comparison settings moved behind a **Download & options** toggle that names every value not at its default
+  (`Download & options (concurrency 1, batch 10) ▸`), so a collapsed row can never shape a request silently.
+  The namespace-URI field only appears for *exclude these namespace URIs…*; the option grid keeps its natural
+  height with roomier row spacing (a short window shrinks the scrolling result table instead of squeezing the
+  rows into each other), and the difference table shares its spare width between the path and attribute
+  columns, so resizing the window no longer squeezes a column to nothing.
+
 ### Fixed
 
+- **A second saved document can be chosen in the Compare tab.** The file dialog was opened from
+  `currentIndexChanged`, which Qt does not emit when the entry that is already selected is chosen again — the
+  operator had to switch a side to another source and back. The dialog now follows `activated`, so choosing
+  *Saved JSON or NodeSet2 file…* again replaces the document; cancelling keeps the side that is in effect, and
+  switching a side back to a session clears the document name from the entry.
+- **A namespace-filtered download is reported as partial.** The comparison warned about cancelled downloads,
+  hit budgets and inaccessible nodes, but a snapshot downloaded with a namespace filter was silently treated as
+  a complete baseline — its missing namespaces then looked like differences in the other side. The recorded
+  `TraversalConfig.namespace_filter` now produces a warning naming the selected namespaces.
 - **NodeSet2 export tolerates a refused attribute.** Devices that answer `BadAttributeIdInvalid` for a standard
   attribute the XML exporter reads (`EventNotifier`, `IsAbstract`, `AccessLevel`, `UserAccessLevel`,
   `Historizing`, `Executable`, `UserExecutable`) no longer abort the whole export: the attribute is written with

@@ -112,6 +112,9 @@ class AddressSpaceDownloader:
         """Traverse from ``roots`` and return the snapshot (partial when cancelled)."""
         started = time.monotonic()
         self._snapshot.roots = list(roots)
+        # The requested scope, kept apart from ``roots`` because a file side has top
+        # nodes without ever having been downloaded.
+        self._snapshot.download_roots = list(roots)
         try:
             await self._run(roots)
         except asyncio.CancelledError:

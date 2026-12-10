@@ -461,6 +461,19 @@ def render_comparison_html(result: ComparisonResult) -> str:
         ("All variable values compared", "yes" if result.config.compare_all_values else "no"),
         ("Float tolerance", result.config.float_tolerance),
         ("Ignore list", ", ".join(sorted(result.config.ignore_node_ids)) or "empty"),
+        ("Namespaces excluded", ", ".join(result.excluded_namespace_uris) or "none"),
+        (
+            "Nodes outside the scope",
+            (
+                f"{result.reference_nodes_excluded} reference / {result.candidate_nodes_excluded} candidate"
+                if result.excluded_namespace_uris
+                else "none"
+            ),
+        ),
+        # The scope each side was downloaded from: a different start NodeId is the
+        # one scope difference that looks exactly like hundreds of missing nodes.
+        ("Reference start NodeIds", ", ".join(result.reference_roots) or "not recorded"),
+        ("Candidate start NodeIds", ", ".join(result.candidate_roots) or "not recorded"),
         ("Reference nodes", result.reference_summary.get("nodes")),
         ("Candidate nodes", result.candidate_summary.get("nodes")),
         ("Generated", iso_utc(utc_now())),

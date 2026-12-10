@@ -1,19 +1,21 @@
 {
   "format": "opcua-comparison",
-  "version": 2,
+  "version": 4,
   "reference_endpoint": "opc.tcp://127.0.0.1:4840",
-  "candidate_endpoint": "opc.tcp://127.0.0.1:40789",
+  "candidate_endpoint": "opc.tcp://127.0.0.1:55763",
   "config": {
     "tolerance": "functional",
     "match_by_browse_path": true,
     "compare_references": true,
-    "value_node_ids": [],
+    "value_noall_values": false,
+    "compare_de_ids": [],
     "compare_value_payload": true,
     "float_tolerance": 0.0,
     "ignore_node_ids": [],
+    "excluded_namespace_uris": [],
     "max_differences": 2000
   },
-  "matched": 698,
+  "matched": 721,
   "ignored": 0,
   "difference_count": 0,
   "counts": {
@@ -24,24 +26,29 @@
     "truncated": 0
   },
   "reference_differences": 0,
-  "reference_edges_not_compared": 1148,
+  "reference_edges_not_compared": 1182,
   "device_attributes_compared": false,
+  "namespace_scope": {
+    "excluded_uris": [],
+    "reference_nodes_excluded": 0,
+    "candidate_nodes_excluded": 0
+  },
   "namespace_differences": [],
   "warnings": [
-    "574 reference(s) on the reference side and 574 on the candidate side point to nodes outside that download (types in another namespace, nodes under a different root); they are not part of the reference comparison. Download a wider scope to include them."
+    "591 reference(s) on the reference side and 591 on the candidate side point to nodes outside that download (types in another namespace, nodes under a different root); they are not part of the reference comparison. Download a wider scope to include them."
   ],
   "limitations": [
     "A comparison reflects what each session was allowed to browse and read with the identity it used. It is evidence of structural agreement for that scope, not proof that both servers behave identically."
   ],
   "reference": {
-    "nodes": 698,
-    "references": 1274,
-    "references_to_nodes_outside_snapshot": 573,
+    "nodes": 721,
+    "references": 1314,
+    "references_to_nodes_outside_snapshot": 590,
     "namespaces_recorded": 4,
     "node_classes": {
-      "Method": 133,
-      "Object": 82,
-      "Variable": 483
+      "Method": 139,
+      "Object": 83,
+      "Variable": 499
     },
     "values_included": true,
     "cancelled": false,
@@ -49,19 +56,22 @@
     "inaccessible_nodes": 0,
     "unsupported_value_encodings": 0,
     "errors": 0,
-    "duration_seconds": 0.473,
-    "started_at_utc": "2026-11-24T09:45:20.532Z",
-    "finished_at_utc": "2026-11-24T09:45:21.004Z"
+    "duration_seconds": 0.466,
+    "started_at_utc": "2026-12-10T16:50:50.982Z",
+    "finished_at_utc": "2026-12-10T16:50:51.448Z",
+    "download_roots": [
+      "i=85"
+    ]
   },
   "candidate": {
-    "nodes": 698,
-    "references": 1274,
-    "references_to_nodes_outside_snapshot": 573,
+    "nodes": 721,
+    "references": 1314,
+    "references_to_nodes_outside_snapshot": 590,
     "namespaces_recorded": 4,
     "node_classes": {
-      "Method": 133,
-      "Object": 82,
-      "Variable": 483
+      "Method": 139,
+      "Object": 83,
+      "Variable": 499
     },
     "values_included": true,
     "cancelled": false,
@@ -69,12 +79,15 @@
     "inaccessible_nodes": 0,
     "unsupported_value_encodings": 0,
     "errors": 0,
-    "duration_seconds": 0.381,
-    "started_at_utc": "2026-11-24T09:45:21.010Z",
-    "finished_at_utc": "2026-11-24T09:45:21.391Z"
+    "duration_seconds": 0.321,
+    "started_at_utc": "2026-12-10T16:50:51.454Z",
+    "finished_at_utc": "2026-12-10T16:50:51.775Z",
+    "download_roots": [
+      "i=85"
+    ]
   },
   "differences": [],
   "references": [],
-  "generated_at_utc": "2026-11-24T09:45:21.972Z",
+  "generated_at_utc": "2026-12-10T16:50:52.142Z",
   "disclaimer": "A comparison reflects what each session was allowed to browse and read with the identity it used. It is evidence of structural agreement for that scope, not proof that both servers behave identically."
 }

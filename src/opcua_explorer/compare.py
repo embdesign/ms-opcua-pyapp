@@ -26,6 +26,12 @@ was cancelled, hit a traversal limit, contains inaccessible nodes, or used a
 different authentication mode (which makes ``UserAccessLevel`` incomparable), and
 keeps "not comparable" nodes apart from equal ones.
 
+The two sides must also have been downloaded from the same **start NodeIds**. A
+subtree that only one side reached (``i=85`` Objects vs ``i=84`` Types on the same
+device) looks exactly like 700 missing or extra nodes, so the result records both
+sides' roots and warns when they differ - a scope difference is never reported as
+a device difference.
+
 NodeSet2 XML is deliberately not the comparison input: the snapshot model keeps
 the attributes that matter here (access levels, value rank, data type, type
 definition) in a form a NodeSet2 file does not.
@@ -48,6 +54,9 @@ TOLERANCE_STRICT = "strict"
 TOLERANCE_DEVICE = "device"
 TOLERANCES = (TOLERANCE_FUNCTIONAL, TOLERANCE_STRICT, TOLERANCE_DEVICE)
 
+#: Namespace URI of the OPC UA standard information model (namespace index 0).
+STANDARD_NAMESPACE_URI = "http://opcfoundation.org/UA/"
+
 KIND_MISSING_IN_CANDIDATE = "missing_in_candidate"
 KIND_EXTRA_IN_CANDIDATE = "extra_in_candidate"
 KIND_CHANGED = "changed"
@@ -63,7 +72,11 @@ KIND_LABELS = {
 
 COMPARISON_FORMAT = "opcua-comparison"
 #: Version 2 adds ``reference_edges_not_compared`` and ``device_attributes_compared``.
-COMPARISON_FORMAT_VERSION = 2
+#: Version 3 adds ``namespace_scope`` (the excluded URIs and how many nodes each
+#: side kept out of the comparison).
+#: Version 4 adds ``download_roots`` to the ``reference``/``candidate`` blocks, so
+#: the document states the scope each side was downloaded from.
+COMPARISON_FORMAT_VERSION = 4
 
 #: Carried in every result: a comparison is evidence, not a certificate.
 COMPARISON_LIMITATION_NOTE = (
@@ -98,6 +111,11 @@ _MAX_PATHS_PER_NODE = 8
 _MAX_PATH_DEPTH = 64
 
 _NamespaceUriOf = Callable[[int | None], str | None]
+
+
+def _roots_text(roots: Iterable[str]) -> str:
+    """Start NodeIds of one side as display text (``not recorded`` when unknown)."""
+    return ", ".join(roots) or "not recorded"
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +200,15 @@ class ComparisonConfig:
     the snapshots to have read values (``TraversalConfig.include_values``); a
     value that is missing on one side is reported as a difference, never as
     equality.
+
+    ``excluded_namespace_uris`` narrows the comparison itself: nodes in those
+    namespaces are left out of *both* sides before matching, so they can never be
+    reported as missing or extra. The result names the excluded namespaces and
+    counts the nodes outside the scope, because "no difference found" then applies
+    only to the namespaces that were compared. This is the only way to leave the
+    standard namespace out: ``TraversalConfig.namespace_filter`` always keeps
+    namespace 0 (the type system and the folder structure live there) and cannot
+    narrow a saved file, which is never downloaded.
     """
 
     tolerance: str = TOLERANCE_FUNCTIONAL
@@ -202,6 +229,10 @@ class ComparisonConfig:
     float_tolerance: float = 0.0
     #: Nodes expected to differ (current time, counters, serial numbers).
     ignore_node_ids: frozenset[str] = frozenset()
+    #: Namespace URIs left out of the comparison on both sides (empty = compare
+    #: every namespace). The result always names them and counts the nodes outside
+    #: the scope, so an equal result is never read as "the whole model matches".
+    excluded_namespace_uris: frozenset[str] = frozenset()
     max_differences: int = DEFAULT_MAX_COMPARISON_DIFFERENCES
 
     def normalised(self) -> ComparisonConfig:
@@ -217,6 +248,9 @@ class ComparisonConfig:
             compare_value_payload=bool(self.compare_value_payload),
             float_tolerance=max(0.0, float(self.float_tolerance or 0.0)),
             ignore_node_ids=frozenset(self.ignore_node_ids or ()),
+            excluded_namespace_uris=frozenset(
+                uri.strip() for uri in (self.excluded_namespace_uris or ()) if uri and uri.strip()
+            ),
             max_differences=max(1, int(self.max_differences or DEFAULT_MAX_COMPARISON_DIFFERENCES)),
         )
 
@@ -240,6 +274,7 @@ class ComparisonConfig:
             "compare_value_payload": self.compare_value_payload,
             "float_tolerance": self.float_tolerance,
             "ignore_node_ids": sorted(self.ignore_node_ids),
+            "excluded_namespace_uris": sorted(self.excluded_namespace_uris),
             "max_differences": self.max_differences,
         }
 
@@ -313,6 +348,10 @@ class ComparisonResult:
     reference_endpoint: str
     candidate_endpoint: str
     config: ComparisonConfig
+    #: Start NodeIds each side was downloaded from, in the order they were asked
+    #: for. Empty means "not recorded" (a NodeSet2 model file carries none).
+    reference_roots: list[str] = field(default_factory=list)
+    candidate_roots: list[str] = field(default_factory=list)
     matched: int = 0
     ignored: int = 0
     missing_in_candidate: list[NodeDifference] = field(default_factory=list)
@@ -325,6 +364,11 @@ class ComparisonResult:
     #: True only when the device tolerance ran with both snapshots carrying the
     #: device attributes. False also means "this comparison did not look at them".
     device_attributes_compared: bool = False
+    #: Namespace URIs the operator excluded (empty = the whole model was compared).
+    excluded_namespace_uris: list[str] = field(default_factory=list)
+    #: Nodes outside that scope on each side; they were not compared.
+    reference_nodes_excluded: int = 0
+    candidate_nodes_excluded: int = 0
     namespace_differences: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     truncated_differences: int = 0
@@ -366,6 +410,19 @@ class ComparisonResult:
     def has_warnings(self) -> bool:
         return bool(self.warnings)
 
+    @property
+    def roots_differ(self) -> bool:
+        """True when both sides name start NodeIds and they are not the same ones.
+
+        One side without recorded roots (a NodeSet2 model file) is not a mismatch:
+        nothing is known about its scope, so nothing is claimed about it.
+        """
+        return bool(
+            self.reference_roots
+            and self.candidate_roots
+            and set(self.reference_roots) != set(self.candidate_roots)
+        )
+
     # -- rendering ---------------------------------------------------------
     def summary(self) -> dict[str, Any]:
         return {
@@ -387,11 +444,22 @@ class ComparisonResult:
             "reference_differences": len(self.reference_differences),
             "reference_edges_not_compared": self.reference_edges_not_compared,
             "device_attributes_compared": self.device_attributes_compared,
+            "namespace_scope": {
+                "excluded_uris": list(self.excluded_namespace_uris),
+                "reference_nodes_excluded": self.reference_nodes_excluded,
+                "candidate_nodes_excluded": self.candidate_nodes_excluded,
+            },
             "namespace_differences": list(self.namespace_differences),
             "warnings": list(self.warnings),
             "limitations": [COMPARISON_LIMITATION_NOTE],
-            "reference": dict(self.reference_summary),
-            "candidate": dict(self.candidate_summary),
+            "reference": {
+                **dict(self.reference_summary),
+                "download_roots": list(self.reference_roots),
+            },
+            "candidate": {
+                **dict(self.candidate_summary),
+                "download_roots": list(self.candidate_roots),
+            },
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -405,8 +473,18 @@ class ComparisonResult:
         lines = [
             f"Reference:        {self.reference_endpoint}",
             f"Candidate:        {self.candidate_endpoint}",
+            f"Start NodeIds:    reference {_roots_text(self.reference_roots)}; "
+            f"candidate {_roots_text(self.candidate_roots)}",
             f"Tolerance:        {self.config.tolerance}",
             f"Matched:          {self.matched}",
+        ]
+        if self.roots_differ:
+            lines.append(
+                "                  the two sides used different start NodeIds, so a subtree that only "
+                "one side downloaded shows up as missing/extra - a scope difference, not a device "
+                "difference"
+            )
+        lines += [
             f"Missing:          {len(self.missing_in_candidate)}",
             f"Extra:            {len(self.extra_in_candidate)}",
             f"Changed:          {len(self.changed)}",
@@ -421,6 +499,13 @@ class ComparisonResult:
         if self.reference_edges_not_compared:
             lines.append(
                 f"References:       {self.reference_edges_not_compared} edge(s) left the compared nodes and were not compared"
+            )
+        if self.excluded_namespace_uris:
+            lines.append(
+                "Scope:            excluding "
+                + ", ".join(self.excluded_namespace_uris)
+                + f" ({self.reference_nodes_excluded} reference / {self.candidate_nodes_excluded} "
+                "candidate node(s) not compared)"
             )
         if self.namespace_differences:
             lines.append(f"Namespaces:       {len(self.namespace_differences)} difference(s)")
@@ -454,16 +539,39 @@ class _Collector:
 # ---------------------------------------------------------------------------
 
 
+def _node_namespace_uri(record: NodeRecord, snapshot: AddressSpace) -> str | None:
+    """Namespace URI of a node, without trusting the record to carry it."""
+    if record.namespace_uri:
+        return record.namespace_uri
+    index, inline_uri, _identifier = _parse_node_id(record.node_id)
+    return inline_uri or snapshot.namespace_uri(index)
+
+
+def _excluded_node_count(snapshot: AddressSpace, excluded: frozenset[str]) -> int:
+    """Nodes a namespace scope keeps out of the comparison."""
+    return sum(
+        1 for record in snapshot.nodes.values() if _node_namespace_uri(record, snapshot) in excluded
+    )
+
+
 class _Index:
     """Qualified keys, records and browse paths of one snapshot."""
 
     __slots__ = ("by_key", "key_of_node", "node_id_of", "paths", "snapshot")
 
-    def __init__(self, snapshot: AddressSpace) -> None:
+    def __init__(
+        self,
+        snapshot: AddressSpace,
+        excluded_namespaces: frozenset[str] = frozenset(),
+    ) -> None:
         self.snapshot = snapshot
-        #: session NodeId -> qualified key
+        #: session NodeId -> qualified key. Nodes outside the operator's namespace
+        #: scope are left out here, so they can be neither matched nor reported as
+        #: missing/extra - the exclusion is a scope statement, not a difference.
         self.key_of_node: dict[str, str] = {
-            node_id: qualified_key(node_id, snapshot.namespace_uri) for node_id in snapshot.nodes
+            node_id: qualified_key(node_id, snapshot.namespace_uri)
+            for node_id, record in snapshot.nodes.items()
+            if _node_namespace_uri(record, snapshot) not in excluded_namespaces
         }
         self.by_key: dict[str, NodeRecord] = {}
         #: qualified key -> session NodeId (for the report's "which node was it" columns)
@@ -530,12 +638,17 @@ def _attribute_values(
     strict: bool,
     device: bool = False,
 ) -> dict[str, Any]:
-    """The attributes that define equivalence, keyed by report label."""
+    """The attributes that define equivalence, keyed by report label.
+
+    ``ArrayDimensions`` stays ``None`` when neither the server nor the file stated
+    it (a non-array Variable has no dimensions), so the report never shows a value
+    one side never claimed; :func:`_attribute_differs` compares it.
+    """
     values: dict[str, Any] = {
         "NodeClass": record.node_class,
         "DataType": qualified_key(record.data_type, snapshot.namespace_uri),
         "ValueRank": record.value_rank,
-        "ArrayDimensions": list(record.array_dimensions or []),
+        "ArrayDimensions": None if record.array_dimensions is None else list(record.array_dimensions),
         "AccessLevel": sorted(record.access_level_names),
         "UserAccessLevel": sorted(record.user_access_level_names),
         "TypeDefinition": qualified_key(record.type_definition, snapshot.namespace_uri),
@@ -611,6 +724,20 @@ def _value_differences(
     return differences
 
 
+def _attribute_differs(name: str, reference_value: Any, candidate_value: Any) -> bool:
+    """Compare one attribute pair, with "no dimensions" equal to an empty list.
+
+    A non-array Variable has no ``ArrayDimensions``: a server answers
+    ``BadAttributeIdInvalid``, a JSON export records ``null`` and a NodeSet2 file
+    omits the attribute. All three say the same thing, so they never become a
+    difference on their own; real dimensions (``[0]``, ``[3,4]``) are compared
+    exactly.
+    """
+    if name == "ArrayDimensions":
+        return list(reference_value or []) != list(candidate_value or [])
+    return reference_value != candidate_value
+
+
 def _compare_pair(
     record_reference: NodeRecord,
     record_candidate: NodeRecord,
@@ -644,6 +771,14 @@ def _compare_pair(
             # absence itself is not a difference.
             continue
         if unavailable_reference or unavailable_candidate:
+            # "Not available" on one side and "no dimensions" on the other are the
+            # same statement about a node that has none: a server answers
+            # BadAttributeIdInvalid, a JSON export records null and a NodeSet2 file
+            # omits the attribute. Neither side claimed a value, so this is not an
+            # unknown - real dimensions still reach the comparison below.
+            available_value = candidate_values[name] if unavailable_reference else reference_value
+            if name == "ArrayDimensions" and not available_value:
+                continue
             # One side exposes it and the other does not: this is not equality,
             # it is an unknown.
             not_comparable = True
@@ -660,7 +795,7 @@ def _compare_pair(
                 )
             )
             continue
-        if reference_value != candidate_values[name]:
+        if _attribute_differs(name, reference_value, candidate_values[name]):
             differences.append(AttributeDifference(name, reference_value, candidate_values[name]))
 
     if compare_values:
@@ -750,6 +885,16 @@ def _snapshot_warnings(snapshot: AddressSpace, role: str) -> list[str]:
             f"The {role} snapshot hit traversal limits ({', '.join(snapshot.limits_hit)}); "
             "nodes outside the budget were not compared."
         )
+    if snapshot.config.namespace_filter:
+        selected = [
+            snapshot.namespace_uri(index) or f"ns={index}"
+            for index in sorted(snapshot.config.namespace_filter)
+        ]
+        warnings.append(
+            f"The {role} snapshot was downloaded with a namespace filter ({', '.join(selected)}); "
+            "nodes in the other namespaces were never downloaded, so their absence is a scope "
+            "limitation, not a difference."
+        )
     if snapshot.inaccessible:
         warnings.append(
             f"The {role} session could not browse {len(snapshot.inaccessible)} node(s); "
@@ -773,14 +918,20 @@ def _identity_warnings(reference: AddressSpace, candidate: AddressSpace) -> list
 def _namespace_differences(
     reference: AddressSpace,
     candidate: AddressSpace,
+    excluded: frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
-    """Namespace URIs declared on only one side (index changes are expected)."""
+    """Namespace URIs declared on only one side (index changes are expected).
+
+    A URI the operator excluded is not reported: the scope statement already names
+    it, and a declaration difference in a namespace that was not compared says
+    nothing about the compared model.
+    """
     reference_uris = {entry.uri for entry in reference.namespaces}
     candidate_uris = {entry.uri for entry in candidate.namespaces}
     differences: list[dict[str, Any]] = []
-    for uri in sorted(reference_uris - candidate_uris):
+    for uri in sorted(reference_uris - candidate_uris - excluded):
         differences.append({"uri": uri, "reference_index": _namespace_index(reference, uri), "candidate_index": None})
-    for uri in sorted(candidate_uris - reference_uris):
+    for uri in sorted(candidate_uris - reference_uris - excluded):
         differences.append({"uri": uri, "reference_index": None, "candidate_index": _namespace_index(candidate, uri)})
     return differences
 
@@ -849,12 +1000,27 @@ def compare_address_spaces(
         reference_endpoint=reference.endpoint_url,
         candidate_endpoint=candidate.endpoint_url,
         config=settings,
+        reference_roots=list(dict.fromkeys(reference.download_roots)),
+        candidate_roots=list(dict.fromkeys(candidate.download_roots)),
         reference_summary=reference.summary(),
         candidate_summary=candidate.summary(),
     )
     result.warnings.extend(_snapshot_warnings(reference, "reference"))
     result.warnings.extend(_snapshot_warnings(candidate, "candidate"))
     result.warnings.extend(_identity_warnings(reference, candidate))
+
+    # A different start NodeId is a scope statement, not a device statement: the
+    # subtree one side never visited would otherwise read as the other side's
+    # missing or extra nodes.
+    if result.roots_differ:
+        result.warnings.append(
+            "The two sides were downloaded from different start NodeIds "
+            f"(reference: {', '.join(result.reference_roots)}; "
+            f"candidate: {', '.join(result.candidate_roots)}). Each snapshot only contains what "
+            "its own start NodeIds reach, so a subtree that only one side downloaded is reported "
+            "as missing/extra on the other. That is a scope difference, not a device difference: "
+            "download both sides from the same start NodeIds to compare them."
+        )
 
     # Device attributes are only comparable when the download read them; saying so
     # is the difference between "the devices agree" and "this was not looked at".
@@ -875,15 +1041,29 @@ def compare_address_spaces(
             "(or --device-attributes) to compare write masks, historizing, sampling "
             "intervals and role permissions."
         )
-    result.namespace_differences = _namespace_differences(reference, candidate)
+    result.namespace_differences = _namespace_differences(reference, candidate, settings.excluded_namespace_uris)
     if result.namespace_differences:
         result.warnings.append(
             f"{len(result.namespace_differences)} namespace URI(s) are declared on only one side; "
             "nodes in them cannot be matched."
         )
 
-    reference_index = _Index(reference)
-    candidate_index = _Index(candidate)
+    # The scope is part of the verdict: an equal result must never be read as "the
+    # whole server matches" when whole namespaces were left out.
+    excluded_namespaces = settings.excluded_namespace_uris
+    result.excluded_namespace_uris = sorted(excluded_namespaces)
+    if excluded_namespaces:
+        result.reference_nodes_excluded = _excluded_node_count(reference, excluded_namespaces)
+        result.candidate_nodes_excluded = _excluded_node_count(candidate, excluded_namespaces)
+        result.warnings.append(
+            f"The comparison scope excludes {len(excluded_namespaces)} namespace(s) "
+            f"({', '.join(result.excluded_namespace_uris)}); {result.reference_nodes_excluded} node(s) "
+            f"on the reference and {result.candidate_nodes_excluded} on the candidate were not "
+            "compared. An equal result applies only to the namespaces that were compared."
+        )
+
+    reference_index = _Index(reference, excluded_namespaces)
+    candidate_index = _Index(candidate, excluded_namespaces)
     ignore_reference = _lookup_keys(settings.ignore_node_ids, reference)
     ignore_candidate = _lookup_keys(settings.ignore_node_ids, candidate)
     value_reference = _lookup_keys(settings.value_node_ids, reference)

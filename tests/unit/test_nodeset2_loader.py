@@ -117,6 +117,9 @@ def test_attributes_needed_by_the_comparison_are_read() -> None:
 
     assert temperature.data_type == "i=11"  # alias resolved
     assert temperature.value_rank == -1
+    # A file carries no ArrayDimensions for a non-array Variable; it stays unknown
+    # instead of being claimed as an empty list (`compare` treats both as equal).
+    assert temperature.array_dimensions is None
     assert temperature.access_level == 3
     assert temperature.access_level_names == ["CurrentRead", "CurrentWrite"]
     assert temperature.user_access_level == 1
@@ -144,7 +147,12 @@ def test_inverse_references_are_normalised_to_forward_edges() -> None:
 
 
 def test_roots_are_the_nodes_whose_parent_is_outside_the_file() -> None:
-    assert _snapshot().roots == ["ns=1;s=Plant"]
+    snapshot = _snapshot()
+
+    assert snapshot.roots == ["ns=1;s=Plant"]
+    # A model file states no download scope, so the comparison reports it as
+    # "not recorded" instead of pretending its top nodes were start NodeIds.
+    assert snapshot.download_roots == []
 
 
 def test_scalar_values_are_decoded_into_the_json_safe_shapes() -> None:

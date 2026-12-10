@@ -67,6 +67,15 @@ def test_options_row_names_the_settings_it_is_hiding(qapp) -> None:
     assert "average" in row.toggle_text()
 
 
+def test_options_row_shows_a_literal_ampersand_in_its_label(qapp) -> None:
+    """Qt reads a single "&" as a mnemonic, so the button text doubles it."""
+    row = OptionsRow("Download & options")
+
+    # The plain label stays raw for tooltips and tests; only display is escaped.
+    assert row.toggle_text() == "Download & options ▸"
+    assert row.toggle.text() == "Download && options ▸"
+
+
 def test_history_tab_hides_the_aggregate_and_the_value_cap_by_default(qapp, tmp_path) -> None:
     runner = AsyncRunner()
     tab = HistoryTab(runner, OpcUaService(trust_store=TrustStore(tmp_path / "trust.json")))

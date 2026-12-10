@@ -101,6 +101,12 @@ HAS_TYPE_DEFINITION = "i=40"
 #: the default instead of writing it). ``ValueRank`` -1 is a scalar; an absent
 #: ``AccessLevel`` is "CurrentRead". A file can therefore not express "no access at
 #: all" (asyncua collapses 0 and 1 when writing); the live side still reports it.
+#:
+#: ``ArrayDimensions`` is deliberately **not** in this table: an omitted attribute
+#: stays ``None`` ("not stated"), because a non-array Variable has no dimensions and
+#: a server answers ``BadAttributeIdInvalid`` there. The comparison treats "not
+#: stated" and an empty list as the same fact (``compare._attribute_differs``),
+#: so every scalar in a file does not become a "not comparable" row.
 VARIABLE_SCHEMA_DEFAULTS: dict[str, int] = {
     "ValueRank": -1,
     "AccessLevel": 1,

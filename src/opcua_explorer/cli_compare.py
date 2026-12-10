@@ -216,6 +216,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="expected to differ (current time, counters, serial numbers); repeat for several",
     )
     comparison.add_argument(
+        "--exclude-namespace",
+        action="append",
+        metavar="URI",
+        help=(
+            "leave this namespace out of the comparison on both sides (repeat for several); the result "
+            "names the excluded namespaces and counts the nodes it did not compare, so an equal result "
+            "is never read as 'the whole model matches'"
+        ),
+    )
+    comparison.add_argument(
         "--float-tolerance",
         type=float,
         default=0.0,
@@ -310,6 +320,7 @@ def comparison_config_from_args(args: argparse.Namespace) -> ComparisonConfig:
         compare_value_payload=bool(args.compare_value or args.compare_all_values),
         float_tolerance=float(args.float_tolerance),
         ignore_node_ids=frozenset(args.ignore or ()),
+        excluded_namespace_uris=frozenset(args.exclude_namespace or ()),
         max_differences=int(args.max_differences),
     ).normalised()
 
