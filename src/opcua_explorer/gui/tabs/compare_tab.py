@@ -29,9 +29,11 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QDialog,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -40,6 +42,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
     QSplitter,
@@ -77,6 +80,7 @@ from ...reporting import write_comparison_html, write_comparison_json
 from ..async_runner import AsyncRunner, TaskHandle, await_with_time_limit
 from ..tab_notice import OptionsRow, TabNotice
 from ..theme import ERROR, mono_font
+from .namespace_scope_dialog import NamespaceScopeDialog
 
 _logger = logging.getLogger(__name__)
 
@@ -185,6 +189,26 @@ def split_node_id_list(text: str) -> frozenset[str]:
     return split_list(text)
 
 
+def ask_namespace_scope(
+    parent: QWidget | None,
+    namespaces: list[tuple[int, str]],
+    excluded: frozenset[str],
+) -> list[str] | None:
+    """Ask which namespaces to leave out of the comparison.
+
+    Returns the checked URIs, or ``None`` when the operator cancelled. Module-level
+    so a test can stub the dialog instead of driving it, the same way the guarded
+    write path stubs its confirmation.
+    """
+    dialog = NamespaceScopeDialog(namespaces, excluded, parent)
+    try:
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dialog.excluded_uris()
+    finally:
+        dialog.deleteLater()
+
+
 # -- widget ----------------------------------------------------------------
 
 
@@ -210,6 +234,8 @@ class CompareTab(QWidget):
         self._result: ComparisonResult | None = None
         #: Saved JSON export per side (used when the combo selects FILE_SOURCE).
         self._file_paths: dict[str, str | None] = {"reference": None, "candidate": None}
+        #: Namespace table of a saved side, read once per path (`[(index, uri)]`).
+        self._file_namespaces: dict[str, list[tuple[int, str]]] = {}
         #: Last live-session index per side, restored when a file dialog is cancelled.
         self._last_index: dict[str, int] = {"reference": 0, "candidate": 0}
 
@@ -218,8 +244,29 @@ class CompareTab(QWidget):
 
     # -- construction ------------------------------------------------------
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 14, 14, 14)
+        # The settings stack changes height: the options row opens, a session title
+        # wraps, a saved-side hint appears. A window that is too short for it scrolls
+        # the stack instead of squeezing the option grid into itself — Qt compresses
+        # rows below their minimum when the page as a whole does not fit, which clips
+        # labels and spin boxes (the other tall pages solve it the same way).
+        # The actions, the verdict and the result table stay outside the scroll area,
+        # so a result is never scrolled out of sight.
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(14, 14, 14, 14)
+        outer.setSpacing(10)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self._page_scroll = scroll
+        outer.addWidget(scroll, 1)
+
+        content = QWidget()
+        scroll.setWidget(content)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
         title = QLabel("Compare two sessions")
@@ -236,7 +283,10 @@ class CompareTab(QWidget):
                 "it was downloaded with, so the result names both start NodeIds and warns when they differ. The "
                 "namespace scope can leave whole namespaces out of the comparison; the result then names them "
                 "and counts the nodes it did not compare, so an equal result is never read as 'everything "
-                "matches'. Start NodeIds, node budgets, the download pacing and the advanced comparison settings "
+                "matches'. 'Choose…' lists the namespaces the selected sessions report, so a scope can be "
+                "picked by name instead of typed as a URI — the exclusion itself is always by URI, because "
+                "`[n]` indexes are session-local. Start NodeIds, node budgets, "
+                "the download pacing and the advanced comparison settings "
                 "are behind 'Download & options', whose toggle names every value that is not at its default. A "
                 "side can also be a saved JSON export (Export tab → Export JSON…), which needs no connection.",
             )
@@ -285,12 +335,22 @@ class CompareTab(QWidget):
         )
         self.scope_edit = QLineEdit()
         self.scope_edit.setPlaceholderText("urn:example:plant, http://opcfoundation.org/UA/")
-        self.scope_edit.setToolTip("Namespace URIs to exclude (comma separated); indexes differ per session.")
+        self.scope_edit.setToolTip(
+            "Namespace URIs to exclude (comma separated); indexes differ per session, so the URI is what "
+            "is compared. Pick a known one with the list on the right instead of typing it."
+        )
         self.scope_edit.setMinimumWidth(180)
         # Only the "custom" mode has anything to type, so the field does not take
         # width (or the operator's attention) until it is selected.
         self.scope_edit.setEnabled(False)
         self.scope_edit.setVisible(False)
+        self.scope_choose_btn = QPushButton("Choose…")
+        self.scope_choose_btn.setToolTip(
+            "Check the namespaces to leave out of the comparison. The list is built from the selected "
+            "sessions; the bracketed index is that session's own numbering and is not what is excluded."
+        )
+        self.scope_choose_btn.setVisible(False)
+        self.scope_choose_btn.clicked.connect(self._on_choose_namespaces)
         self.scope_combo.currentIndexChanged.connect(self._on_scope_changed)
 
         # Everything else is a secondary setting. The toggle names whatever is not at
@@ -304,6 +364,7 @@ class CompareTab(QWidget):
         essentials.addWidget(QLabel("Namespace scope:"))
         essentials.addWidget(self.scope_combo, 2)
         essentials.addWidget(self.scope_edit, 2)
+        essentials.addWidget(self.scope_choose_btn)
         essentials.addStretch(1)
         essentials.addWidget(self.options.toggle)
         layout.addLayout(essentials)
@@ -406,6 +467,9 @@ class CompareTab(QWidget):
         self.options.widget.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         self.options.add_widget(options_panel, 1)
         layout.addWidget(self.options.widget)
+        # Opening the row can make the page taller than its viewport, so bring the row
+        # into view instead of leaving it below the fold.
+        self.options.toggle.toggled.connect(self._reveal_options)
 
         for signal in (
             self.roots_edit.textChanged,
@@ -436,12 +500,12 @@ class CompareTab(QWidget):
         buttons.addStretch(1)
         buttons.addWidget(self.export_html_button)
         buttons.addWidget(self.export_json_button)
-        layout.addLayout(buttons)
+        outer.addLayout(buttons)
 
         self.status_label = QLabel("Select two sessions and press Compare.")
         self.status_label.setObjectName("hintLabel")
         self.status_label.setWordWrap(True)
-        layout.addWidget(self.status_label)
+        outer.addWidget(self.status_label)
 
         self.headline_label = QLabel("")
         self.headline_label.setObjectName("sectionTitle")
@@ -503,6 +567,8 @@ class CompareTab(QWidget):
         splitter.addWidget(self.table)
         splitter.addWidget(self.details_view)
         splitter.setChildrenCollapsible(False)
+        # The result keeps a usable height even when the page has to scroll.
+        splitter.setMinimumHeight(280)
         splitter.setSizes([720, 400])
         layout.addWidget(splitter, 1)
 
@@ -589,6 +655,7 @@ class CompareTab(QWidget):
             combo.setItemData(combo.currentIndex(), path, Qt.ToolTipRole)
         finally:
             combo.blockSignals(False)
+        self._read_file_namespaces(path)
         self.status_label.setText(
             f"The {side} side is the saved file {path}; only the other side is downloaded."
         )
@@ -669,10 +736,116 @@ class CompareTab(QWidget):
         """Wall-clock limit for one side's download; ``0`` means no limit."""
         return float(self.download_timeout_spin.value())
 
+    def _reveal_options(self, shown: bool) -> None:
+        """Scroll the opened options row into view when the viewport is too short."""
+        if shown:
+            self._page_scroll.ensureWidgetVisible(self.options.widget, 0, 8)
+
     def _on_scope_changed(self) -> None:
         custom = str(self.scope_combo.currentData() or "") == "custom"
         self.scope_edit.setEnabled(custom)
         self.scope_edit.setVisible(custom)
+        self.scope_choose_btn.setVisible(custom)
+
+    def _known_namespaces(self) -> list[tuple[int, str]]:
+        """``(index, uri)`` of every namespace the selected sides report.
+
+        A live session has its table from the connect; a saved side is parsed for it
+        once (``_read_file_namespaces``). A URI both know is listed with the live
+        session's index, because a file numbers its namespaces differently — the URI
+        is what an exclusion is matched on either way.
+        """
+        indexes: dict[str, int] = {}
+        documents: list[str] = []
+        for side, _combo in self._combos():
+            workspace, document = self._source(side)
+            if document:
+                documents.append(document)
+                continue
+            service = getattr(workspace, "service", None)
+            for entry in getattr(service, "namespaces", ()) or ():
+                uri = str(getattr(entry, "uri", "") or "")
+                if uri:
+                    indexes.setdefault(uri, int(getattr(entry, "index", 0) or 0))
+        for document in documents:
+            for index, uri in self._file_namespaces.get(document, ()):
+                indexes.setdefault(uri, index)
+        return sorted(((index, uri) for uri, index in indexes.items()), key=lambda item: item[1].lower())
+
+    def _read_file_namespaces(self, path: str) -> None:
+        """Read a saved side's namespace table once, off the GUI thread.
+
+        The picker can only offer what is known: a saved side has to be parsed for
+        its table. Only the table is kept, and only for this path, so selecting the
+        same file again costs nothing.
+        """
+        if path in self._file_namespaces:
+            return
+        try:
+            self._runner.submit_call(
+                load_snapshot_file,
+                path,
+                on_done=lambda snapshot: self._remember_file_namespaces(path, snapshot),
+                on_error=lambda message: self.status_label.setText(
+                    f"The namespace table of {Path(path).name} could not be read: {message}"
+                ),
+            )
+        except RuntimeError:
+            # No worker loop (a harness without one, or shutdown): the table stays
+            # unknown, and the URI can still be typed into the field.
+            _logger.debug("Namespace table of %s not read: the worker loop is not running.", path)
+            return
+        self.status_label.setText(f"Reading the namespace table of {Path(path).name}…")
+
+    def _remember_file_namespaces(self, path: str, snapshot: Any) -> None:
+        """Keep a saved side's namespace table for the picker."""
+        self._file_namespaces[path] = [(int(entry.index), str(entry.uri)) for entry in snapshot.namespaces]
+        self.status_label.setText(
+            f"{len(snapshot.namespaces)} namespace(s) read from {Path(path).name}; "
+            "'Choose…' lists them as well."
+        )
+
+    def _namespace_scope_rows(self) -> list[tuple[int, str]]:
+        """Picker rows: the known namespaces plus any URI that was typed by hand."""
+        known = self._known_namespaces()
+        typed = split_list(self.scope_edit.text()) - {uri for _index, uri in known}
+        # -1 renders without an index: it is not in a session's namespace table.
+        return [*known, *((-1, uri) for uri in sorted(typed))]
+
+    def _on_choose_namespaces(self) -> None:
+        """Open the checkbox list and take its answer as the exclusion list."""
+        # A list that silently misses a side's namespaces would let the operator
+        # exclude less than they think, so wait for the table instead.
+        pending: list[str] = []
+        for side, _combo in self._combos():
+            _workspace, document = self._source(side)
+            if document and document not in self._file_namespaces:
+                pending.append(document)
+        if pending:
+            for document in pending:
+                self._read_file_namespaces(document)
+            self.status_label.setText(
+                f"Reading the namespace table of {Path(pending[0]).name}… — press 'Choose…' again when it "
+                "is read; the list then includes that file's namespaces."
+            )
+            return
+
+        chosen = ask_namespace_scope(
+            self, self._namespace_scope_rows(), split_list(self.scope_edit.text())
+        )
+        if chosen is None:
+            return
+        if chosen:
+            self.scope_combo.setCurrentIndex(self.scope_combo.findData("custom"))
+            self.scope_edit.setText(", ".join(chosen))
+            self.status_label.setText(
+                f"{len(chosen)} namespace(s) will be left out of the comparison on both sides."
+            )
+        else:
+            # Nothing left out is the same statement as "all namespaces" — say it that way.
+            self.scope_combo.setCurrentIndex(self.scope_combo.findData("all"))
+            self.scope_edit.clear()
+            self.status_label.setText("No namespace excluded: every namespace is compared.")
 
     def _update_options_summary(self, *_unused: Any) -> None:
         """Name every non-default option the collapsed row is hiding."""

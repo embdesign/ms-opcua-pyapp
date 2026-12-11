@@ -10,6 +10,15 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **The Compare tab's namespace scope is picked from a checkbox list.** *Namespace scope → exclude these
+  namespace URIs…* now has a **Choose…** button that opens `NamespaceScopeDialog`: one checkable row per
+  namespace the selected sessions report (`[3] SitopProvider`) — and per namespace of a saved side, whose table
+  is read in the background when the file is selected (`load_snapshot_file`, cached per path) — with *Check
+  all*/*Check none* and a summary line. The answer is always **URIs**: a `[n]` index is session-local and a
+  NodeSet2 file renumbers its namespaces, so excluding an index would hit the wrong nodes or none. A URI that
+  no side reports keeps its own row, unchecking everything returns the mode to *all namespaces*, cancelling
+  changes nothing, and *Choose…* waits (and says so) while a saved side's table is still being read instead of
+  showing an incomplete list.
 - **The comparison states each side's start NodeIds and warns when they differ.** `ComparisonResult` carries
   `reference_roots` / `candidate_roots`, taken from the new `AddressSpace.download_roots` — the scope a side was
   *requested* from, kept apart from the structural `roots` that a model file derives — so a saved JSON export and
@@ -44,6 +53,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changed
 
+- **The Compare page scrolls instead of squeezing its controls.** With the options row open and several warnings
+  visible, a window around 1100×700 made Qt compress the grid *below* its minimum, so labels and spin boxes
+  overlapped. The whole page now sits in a `QScrollArea` (the pattern the Write and Export pages already use);
+  the action buttons and the status line stay outside it, the result splitter keeps a 280 px floor, and opening
+  *Download & options* scrolls the row into view. Regression test:
+  `test_gui_compare.py::test_the_settings_scroll_instead_of_squeezing_the_option_grid`.
 - **The Compare tab leaves the working area to the result.** *Tolerance* and *Namespace scope* stay visible
   because they define what “equal” means; the start NodeIds, node budget, download pacing and the advanced
   comparison settings moved behind a **Download & options** toggle that names every value not at its default

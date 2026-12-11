@@ -261,7 +261,12 @@ uv run opcua-explorer
 
    *Namespace scope* leaves whole namespaces out of the comparison on both sides — *exclude the OPC UA standard
    namespace* is what makes a saved NodeSet2 model and a full JSON snapshot comparable, since a NodeSet2 file
-   never carries the namespace‑0 instances (Server, diagnostics, standard folders). The result names the
+   never carries the namespace‑0 instances (Server, diagnostics, standard folders). For any other namespace pick
+   *exclude these namespace URIs…* and press **Choose…**: a checkbox list of the namespaces the selected
+   sessions report — and of a saved side, whose table is read in the background when you select it — sets the
+   exclusion list (e.g. `[3] SitopProvider`), and unchecking everything returns to *all namespaces*. The field
+   stays editable for a URI no side reports, and the exclusion itself is always by **URI** — the bracketed
+   number is a session-local index and a NodeSet2 file numbers its namespaces differently. The result names the
    excluded namespaces and counts the nodes it did not compare, so an equal verdict is never read as “the whole
    server matches”.
 

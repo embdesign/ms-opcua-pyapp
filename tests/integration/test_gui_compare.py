@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QScrollArea
 
 from opcua_explorer.compare import (
     KIND_CHANGED,
@@ -27,11 +29,13 @@ from opcua_explorer.defaults import DEFAULT_BATCH_SIZE, DEFAULT_CONCURRENCY
 from opcua_explorer.exporters import export_json
 from opcua_explorer.gui.async_runner import AsyncRunner
 from opcua_explorer.gui.main_window import MainWindow
+from opcua_explorer.gui.tabs import compare_tab
 from opcua_explorer.gui.tabs.compare_tab import (
     FILE_SOURCE,
     FILTER_ALL,
     CompareTab,
     DownloadTimeLimitExceeded,
+    ask_namespace_scope,
     comparison_headline,
     comparison_warnings_text,
     difference_payload,
@@ -39,6 +43,7 @@ from opcua_explorer.gui.tabs.compare_tab import (
     filtered_differences,
     split_node_id_list,
 )
+from opcua_explorer.gui.tabs.namespace_scope_dialog import NamespaceScopeDialog
 from opcua_explorer.models import AddressSpace, NamespaceEntry, NodeRecord, TraversalConfig
 from opcua_explorer.opcua.client_service import OpcUaService
 
@@ -356,6 +361,45 @@ def test_the_options_panel_keeps_its_height_in_a_short_window(qapp) -> None:
         tab.deleteLater()
 
 
+def test_the_settings_scroll_instead_of_squeezing_the_option_grid(qapp) -> None:
+    """A long verdict plus an open options row scrolls; it must never clip the grid.
+
+    Regression: the page was the only tall one without a scroll area, so a window of
+    about 1100x700 compressed the option rows into each other (labels and spin boxes
+    overlapping) as soon as the warnings block and the expanded row were visible.
+    """
+    tab = CompareTab(AsyncRunner())
+    try:
+        result = _result()
+        result.warnings.extend(
+            f"Warning {index}: the comparison scope is narrower than the whole model." for index in range(5)
+        )
+        tab.apply_result(result)
+        tab.resize(1100, 700)
+        tab.show()
+        qapp.processEvents()
+        tab.options.toggle.click()
+        qapp.processEvents()
+
+        panel = tab.options.widget.layout().itemAt(0).widget()
+        assert panel.height() == panel.sizeHint().height()
+
+        grid = panel.layout()
+        rows = [
+            (grid.itemAtPosition(row, 1) or grid.itemAtPosition(row, 0)).widget().geometry()
+            for row in range(grid.rowCount())
+        ]
+        for previous, current in zip(rows, rows[1:], strict=False):
+            assert current.top() > previous.bottom(), (previous, current)
+
+        scroll = tab.findChild(QScrollArea)
+        assert scroll is not None
+        assert scroll.verticalScrollBar().maximum() > 0, "the settings stack must scroll when it does not fit"
+    finally:
+        tab.close()
+        tab.deleteLater()
+
+
 def test_namespace_scope_maps_to_the_comparison_config(qapp) -> None:
     tab = CompareTab(AsyncRunner())
     try:
@@ -378,6 +422,190 @@ def test_namespace_scope_maps_to_the_comparison_config(qapp) -> None:
         )
     finally:
         tab.deleteLater()
+
+
+def test_the_namespace_dialog_answers_with_the_checked_uris(qapp) -> None:
+    """Checkboxes decide the scope; the answer is URIs, never the session indexes."""
+    dialog = NamespaceScopeDialog(
+        [(0, STANDARD_NAMESPACE_URI), (3, "SitopProvider"), (4, "urn:example:plant")],
+        frozenset({STANDARD_NAMESPACE_URI}),
+        None,
+    )
+    try:
+        assert dialog.row_labels()[1] == "[3] SitopProvider"
+        assert dialog.excluded_uris() == [STANDARD_NAMESPACE_URI]
+
+        dialog.list.item(1).setCheckState(Qt.Checked)
+        assert dialog.excluded_uris() == sorted([STANDARD_NAMESPACE_URI, "SitopProvider"])
+
+        dialog.list.item(0).setCheckState(Qt.Unchecked)
+        assert dialog.excluded_uris() == ["SitopProvider"]
+
+        dialog.set_excluded(set())
+        assert dialog.excluded_uris() == []
+        assert "every namespace is compared" in dialog.summary_label.text()
+    finally:
+        dialog.deleteLater()
+
+
+def test_the_namespace_dialog_shows_the_namespaces_a_typed_uri_keeps(qapp) -> None:
+    dialog = NamespaceScopeDialog([(-1, "urn:typed:by:hand")], frozenset({"urn:typed:by:hand"}), None)
+    try:
+        # No index is invented for a URI that is not in a session's namespace table.
+        assert dialog.row_labels() == ["urn:typed:by:hand"]
+        assert dialog.excluded_uris() == ["urn:typed:by:hand"]
+    finally:
+        dialog.deleteLater()
+
+
+def test_the_choose_button_fills_the_exclusion_list(qapp, monkeypatch) -> None:
+    tab = CompareTab(AsyncRunner())
+    workspace = _StubWorkspace()
+    workspace.service.namespaces = [
+        NamespaceEntry(0, STANDARD_NAMESPACE_URI),
+        NamespaceEntry(3, "SitopProvider"),
+    ]
+    seen: dict[str, Any] = {}
+
+    def fake(parent: Any, namespaces: list[tuple[int, str]], excluded: frozenset[str]) -> list[str]:
+        seen["rows"] = list(namespaces)
+        seen["excluded"] = set(excluded)
+        return ["SitopProvider"]
+
+    monkeypatch.setattr(compare_tab, "ask_namespace_scope", fake)
+    try:
+        tab.set_sessions([(workspace, "Session 1"), (workspace, "Session 2")])
+        assert tab.scope_choose_btn.isHidden() is True
+
+        tab.scope_combo.setCurrentIndex(tab.scope_combo.findData("custom"))
+        assert tab.scope_choose_btn.isHidden() is False
+
+        tab.scope_choose_btn.click()
+
+        assert (3, "SitopProvider") in seen["rows"]
+        assert seen["excluded"] == set()
+        assert tab.scope_edit.text() == "SitopProvider"
+        assert tab._comparison_config().excluded_namespace_uris == frozenset({"SitopProvider"})
+    finally:
+        tab.deleteLater()
+
+
+def test_clearing_every_namespace_returns_to_all_namespaces(qapp, monkeypatch) -> None:
+    tab = CompareTab(AsyncRunner())
+    monkeypatch.setattr(compare_tab, "ask_namespace_scope", lambda *_args: [])
+    try:
+        tab.scope_combo.setCurrentIndex(tab.scope_combo.findData("custom"))
+        tab.scope_edit.setText("SitopProvider")
+
+        tab.scope_choose_btn.click()
+
+        assert tab.scope_combo.currentData() == "all"
+        assert tab.scope_edit.text() == ""
+        assert tab._comparison_config().excluded_namespace_uris == frozenset()
+    finally:
+        tab.deleteLater()
+
+
+def test_cancelling_the_namespace_dialog_keeps_the_scope(qapp, monkeypatch) -> None:
+    tab = CompareTab(AsyncRunner())
+    monkeypatch.setattr(compare_tab, "ask_namespace_scope", lambda *_args: None)
+    try:
+        tab.scope_combo.setCurrentIndex(tab.scope_combo.findData("custom"))
+        tab.scope_edit.setText("urn:example:plant")
+
+        tab.scope_choose_btn.click()
+
+        assert tab.scope_combo.currentData() == "custom"
+        assert tab.scope_edit.text() == "urn:example:plant"
+    finally:
+        tab.deleteLater()
+
+
+def _select_file_side(tab: CompareTab, side: str, path: str) -> None:
+    """Point one side at a saved file without opening the file dialog."""
+    combo = tab.reference_combo if side == "reference" else tab.candidate_combo
+    tab._file_paths[side] = path
+    combo.blockSignals(True)
+    combo.setCurrentIndex(combo.findData(FILE_SOURCE))
+    combo.blockSignals(False)
+
+
+def test_a_saved_side_contributes_its_namespaces_to_the_picker(qapp, tmp_path) -> None:
+    """The list must not stop at the live session: a file side has its own table."""
+    runner = AsyncRunner()
+    runner.start()
+    tab = CompareTab(runner)
+    workspace = _StubWorkspace()
+    workspace.service.namespaces = [NamespaceEntry(0, NS0)]
+    target = tmp_path / "old.json"
+    export_json(_snapshot("opc.tcp://saved:4840", [_node("ns=1;s=Temperature", "Temperature")]), target)
+    try:
+        tab.set_sessions([(workspace, "Session 1")])
+        _select_file_side(tab, "candidate", str(target))
+        assert tab._known_namespaces() == [(0, NS0)]
+
+        tab._read_file_namespaces(str(target))
+        deadline = time.monotonic() + 20
+        while str(target) not in tab._file_namespaces and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.03)
+        qapp.processEvents()
+
+        assert tab._known_namespaces() == [(0, NS0), (1, PLANT)]
+        assert "namespace(s) read from old.json" in tab.status_label.text()
+    finally:
+        tab.deleteLater()
+        runner.stop()
+
+
+def test_a_live_index_wins_over_a_saved_index_for_the_same_uri(qapp) -> None:
+    """A file numbers its namespaces differently, so the session's index is shown."""
+    tab = CompareTab(AsyncRunner())
+    workspace = _StubWorkspace()
+    workspace.service.namespaces = [NamespaceEntry(3, PLANT)]
+    try:
+        tab.set_sessions([(workspace, "Session 1")])
+        _select_file_side(tab, "candidate", "/tmp/old.json")
+        tab._remember_file_namespaces("/tmp/old.json", _snapshot("nodeset2:old.json", []))
+
+        known = tab._known_namespaces()
+
+        assert (3, PLANT) in known
+        assert (1, PLANT) not in known
+        assert (0, NS0) in known
+    finally:
+        tab.deleteLater()
+
+
+def test_choose_waits_for_a_saved_sides_namespace_table(qapp, monkeypatch) -> None:
+    """Excluding less than the operator thinks is worse than one extra click."""
+    tab = CompareTab(AsyncRunner())
+    opened: list[Any] = []
+    scheduled: list[str] = []
+    monkeypatch.setattr(compare_tab, "ask_namespace_scope", lambda *_args: opened.append(True) or [])
+    try:
+        tab.set_sessions([(object(), "Session 1")])
+        _select_file_side(tab, "candidate", "/tmp/not-read-yet.xml")
+        monkeypatch.setattr(tab, "_read_file_namespaces", scheduled.append)
+        tab.scope_combo.setCurrentIndex(tab.scope_combo.findData("custom"))
+
+        tab.scope_choose_btn.click()
+
+        assert scheduled == ["/tmp/not-read-yet.xml"]
+        assert opened == []
+        assert "press 'Choose…' again" in tab.status_label.text()
+    finally:
+        tab.deleteLater()
+
+
+def test_ask_namespace_scope_returns_none_when_the_dialog_is_rejected(qapp, monkeypatch) -> None:
+    """The module-level hand-off is what a caller (and these tests) stubs."""
+
+    def reject(self: NamespaceScopeDialog) -> int:
+        return 0
+
+    monkeypatch.setattr(NamespaceScopeDialog, "exec", reject)
+    assert ask_namespace_scope(None, [(3, "SitopProvider")], frozenset()) is None
 
 
 def test_the_options_label_shows_a_literal_ampersand(qapp) -> None:

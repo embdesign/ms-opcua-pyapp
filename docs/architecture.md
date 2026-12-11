@@ -633,7 +633,20 @@ result in one-sided unavailability.
 
 The tab follows the same layout rule as a session page: the two settings that define the verdict (*Tolerance*,
 *Namespace scope*) stay visible, everything else sits behind an `OptionsRow` (`Download & options`) whose
-toggle names every value that is not at its default — a collapsed row never shapes a request silently.
+toggle names every value that is not at its default — a collapsed row never shapes a request silently. The page
+itself scrolls when the window is shorter than the stack (sessions, scope, the opened options grid, the verdict,
+the result), the way the Write and Export pages do: Qt compresses rows *below* their minimum when a page as a
+whole does not fit, which clips labels and spin boxes. The action buttons and the status line stay **outside**
+the scroll area (a result is never scrolled out of sight), the result splitter keeps a 280 px floor, and opening
+the options row scrolls it into view (`ensureWidgetVisible`). The
+scope itself is chosen from a checkbox list (`gui/tabs/namespace_scope_dialog.py::NamespaceScopeDialog`, opened
+by *Choose…*) built from the namespaces the selected sessions report — plus, for a saved side, the table
+`load_snapshot_file()` returns in the background when that file is selected (`_read_file_namespaces`, cached per
+path; a URI both sides know is listed with the live session's index). An operator therefore picks
+`[3] SitopProvider` instead of typing the URI; the dialog answers with **URIs**, because the bracketed index is
+session-local and a NodeSet2 file renumbers its namespaces. A URI that no side reports stays in the field and in
+the list, so a hand-typed scope is never lost, and *Choose…* refuses to open while a saved side's table is still
+being read — a list that silently misses a side would let the operator exclude less than they think.
 
 The tolerance ladder is monotonic: `functional` (model attributes) ⊂ `strict` (+ display name and description)
 ⊂ `device` (+ the attributes that are not part of the data model — write masks, `EventNotifier`,
