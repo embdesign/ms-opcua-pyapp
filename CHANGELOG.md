@@ -8,6 +8,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-11
+
 ### Added
 
 - **The Compare tab's namespace scope is picked from a checkbox list.** *Namespace scope → exclude these
