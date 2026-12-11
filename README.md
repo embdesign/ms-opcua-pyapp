@@ -51,7 +51,7 @@ session's client.
 | **Sequences** | Run an operator-written sequence document (`*.opcua-sequence.json`): `preconditions` that run before anything else (typically `assert` / verification checks; an `optional` `ensure` may set a prerequisite and therefore writes), an optional gate (acquire / keepalive / release) and a body of `write`, `expect`, `assert`, `ensure`, `call`, `delay`, `wait_until`; inputs via `${name}`; **Dry run** resolves every target, DataType and method signature and sends nothing; **Run** sends each step once, reads values back where the document asks, and reports the gate release |
 | **Export** | Download whole address space or a subtree with namespace filter, depth/node budget, request concurrency and batch size, progress and cancellation; explicit content switches for variable values and node descriptions; an **Export coverage** panel that states what the snapshot contains, what it never contains (details-panel-only attributes) and what each format can carry; write JSON, CSV or NodeSet2 XML (with dependency closure, missing-dependency report and optional XSD validation) |
 | **Logs & reports** | Live log with secret redaction, save/copy, operational summaries and written report paths |
-| **Compare** | Structural comparison of two sessions, or of a session and a saved file — a JSON export or a **NodeSet2 model file** published by the device vendor: pick reference and candidate, download the live side(s) with one scope, then review differences (missing / extra / changed / not comparable) with a filter and a per-node attribute detail; export the JSON or HTML report. The tolerance ladder is `functional` → `strict` (display text) → `device` (+ write masks, historizing, sampling interval, permissions, a field-by-field `DataTypeDefinition` comparison and a field-by-field method-signature comparison — the download reads them too; a NodeSet2 side has none, which the result states), and the result states when reference edges outside the downloaded nodes could not be compared |
+| **Compare** | Structural comparison of two sessions, or of a session and a saved file — a JSON export or a **NodeSet2 model file** published by the device vendor: pick reference and candidate, download the live side(s) with one scope and one pacing (concurrent Browse requests, nodes per request, per-download time limit), then review differences (missing / extra / changed / not comparable) with a filter and a per-node attribute detail; export the JSON or HTML report. The tolerance ladder is `functional` → `strict` (display text) → `device` (+ write masks, historizing, sampling interval, permissions, a field-by-field `DataTypeDefinition` comparison and a field-by-field method-signature comparison — the download reads them too; a NodeSet2 side has none, which the result states), and the result states when reference edges outside the downloaded nodes could not be compared |
 
 **File → Save project… / Open project…** stores and restores every session's configuration and editor state in
 one versioned JSON file — never credentials.
@@ -214,6 +214,12 @@ uv run opcua-explorer
    compare two devices with the `device` tolerance). *Export coverage* lists exactly
    what was collected, which options were off and what a snapshot can never contain. Then **Export JSON…**,
    **Export CSV…** or **Export NodeSet2…**.
+
+   A download that a limit stops, that you cancel, or that an error interrupts is reported as an
+   **incomplete** snapshot with its reason and the counts that were collected — never as "complete". If the
+   server closed the session while browsing, the status line also names the bounds that usually avoid it: a
+   smaller *Nodes per Browse request* (for example 10), one *Concurrent requests* and a *References per node*
+   bound (for example 50).
 6. **Tests** tab: optionally put a variable NodeId (e.g. `ns=2;s=Temperature`) in *Variable node*, press
    **Run tests**. Eleven checks run against the existing session; select a row to see StatusCodes and
    measurements, then **Export JSON report…** or **Export HTML report…**. Leave the variable empty and one is
@@ -233,12 +239,45 @@ uv run opcua-explorer
    request each, after a confirmation, and also admin-only on most servers.
 8. **Compare** (two sessions): open a second session with **File → New connection** and connect it to the other
    device, then switch to the shared **Compare** tab, choose *Reference* and *Candidate* and press **Compare**.
-   Both address spaces are downloaded again with one scope; the table lists every difference (missing / extra /
+   Both address spaces are downloaded again with one scope (a saved file keeps the scope it was exported with —
+   see below); the table lists every difference (missing / extra /
    changed / not comparable) and the selected row shows its attribute detail. Use *Show* or the filter field to
    narrow the list, then **Export HTML report…** or **Export JSON…**. If the old device is already gone, pick
    *Saved JSON or NodeSet2 file…* for that side and select a document written with **Export JSON…** — or the
    **NodeSet2 model file** the device vendor publishes, which answers the other useful question: does the device
-   implement the model it claims?
+   implement the model it claims? Choosing the same entry again replaces the document; cancelling the dialog
+   keeps the side that is in effect.
+
+   *Tolerance* and *Namespace scope* stay visible because they define what “equal” means. **Download &
+   options** keeps the rest out of the working area — start NodeIds, the node budget, *Concurrent Browse
+   requests*, *Nodes per Browse request*, *Time limit per download*, the reference graph, the ignore list and
+   value comparison — and its toggle names every one of them that is not at its default
+   (`Download & options (concurrency 1, batch 10) ▸`), so a collapsed row never shapes a request silently.
+   Lower the two Browse settings for a device that answers `BadTooManyOperations`/`BadServerTooBusy` or times
+   out: one failed Browse marks its whole batch as *not comparable*, so a smaller batch keeps a single
+   timeout from becoming dozens of rows. The time limit is per side and off by default; a side that exceeds
+   it is discarded and no comparison is produced, because a truncated side would report its unvisited nodes
+   as differences.
+
+   *Namespace scope* leaves whole namespaces out of the comparison on both sides — *exclude the OPC UA standard
+   namespace* is what makes a saved NodeSet2 model and a full JSON snapshot comparable, since a NodeSet2 file
+   never carries the namespace‑0 instances (Server, diagnostics, standard folders). For any other namespace pick
+   *exclude these namespace URIs…* and press **Choose…**: a checkbox list of the namespaces the selected
+   sessions report — and of a saved side, whose table is read in the background when you select it — sets the
+   exclusion list (e.g. `[3] SitopProvider`), and unchecking everything returns to *all namespaces*. The field
+   stays editable for a URI no side reports, and the exclusion itself is always by **URI** — the bracketed
+   number is a session-local index and a NodeSet2 file numbers its namespaces differently. The result names the
+   excluded namespaces and counts the nodes it did not compare, so an equal verdict is never read as “the whole
+   server matches”.
+
+   **Start NodeIds are part of the verdict as well.** Both live sides are downloaded from *Download & options →
+   Start NodeIds* (default `i=85`, the Objects folder), but a saved file keeps the scope it was downloaded
+   with. An export written from `i=84` (the Types folder) holds the device's whole type library — around 1 800
+   more nodes on a typical device — so comparing it against an `i=85` download of the same device reports
+   hundreds of *extra on the candidate* rows that say nothing about the device. The result therefore records
+   both start NodeIds, names them in the summary and the report, and warns when they differ. Download the live
+   side from the same start NodeIds as the file (or export a fresh snapshot from `i=85`) to compare like with
+   like.
 
 ### Saving and reopening your work
 
@@ -422,7 +461,7 @@ second, Qt-free front end: it owns its own event loop and calls the very same `O
 
 ## 7. Export formats
 
-**JSON** (`format_version` 1) — canonical document:
+**JSON** (`format_version` 3; versions 1 and 2 remain readable) — canonical document:
 
 * `nodes` is an object keyed by session NodeId string, one entry per node with node class, browse/display name,
   description, data type (NodeId **and** resolved name), value rank, array dimensions, access levels,
@@ -485,12 +524,14 @@ instead of being written (covered by the integration tests).
 
 ### Headless export: the `opcua-export` command
 
-The GUI is not required to write a NodeSet2 file. `opcua-export` is a Qt-free command that drives exactly the same
-code as the **Export** tab — same session handling, same bounded traversal, same dependency closure, same writer
-and same self-validation — so a scripted export and a GUI export cannot differ:
+The GUI is not required to write export files. `opcua-export` is a Qt-free command that drives exactly the same
+code as the **Export** tab — same session handling, same bounded traversal, same JSON/CSV writers, same NodeSet2
+dependency closure, writer and self-validation — so a scripted export and a GUI export cannot differ:
 
 ```bash
 uv run opcua-export --endpoint opc.tcp://192.168.1.100:4840 --output PSU8600.NodeSet2.xml
+uv run opcua-export --endpoint opc.tcp://192.168.1.100:4840 --output PSU8600.NodeSet2.xml \
+  --json PSU8600.json --csv PSU8600.csv
 ```
 
 The command word is optional (`opcua-export export …` works too) and `--endpoint` / `--help` list every option.
@@ -498,11 +539,14 @@ Frequently used ones:
 
 | Option | Meaning |
 |---|---|
-| `--output FILE` | Destination; default `<host>-<port>.NodeSet2.xml` in the working directory |
+| `--output FILE` | NodeSet2 destination; default `<host>-<port>.NodeSet2.xml` in the working directory |
+| `--json FILE`, `--csv FILE` | Also write the same downloaded snapshot as versioned JSON or flat CSV |
 | `--node NODEID` (repeatable) | Start node(s); default `i=85` (Objects). Parents are added as dependencies |
 | `--namespace INDEX` (repeatable) | Keep only these namespaces; namespace 0 is always kept because the type system lives there |
 | `--max-nodes N`, `--max-depth N` | Bounds, `0` = unlimited (default: 20 000 nodes) |
 | `--values` | Also read variable values (off by default) |
+| `--no-descriptions` | Do not read node descriptions (included by default) |
+| `--device-attributes` | Also read device-behaviour attributes for JSON/CSV and device-tolerance comparison |
 | `--no-dependencies` | Skip parent/type collection — the file will usually not import |
 | `--max-dependencies N`, `--schema XSD` | Dependency budget and optional XSD validation |
 | `--manifest FILE` | JSON result document (counts, namespaces, missing dependencies, unsupported DataTypes, validation) |
@@ -603,6 +647,7 @@ instead of reporting the missing nodes as differences.
 | `--compare-value NODEID` (repeatable) | Compare status, variant type and payload of exactly these nodes (values are read only for them) |
 | `--compare-all-values` | Compare the value of every matched Variable/VariableType (implies `--values`); a value missing on one side is a difference |
 | `--ignore NODEID` (repeatable) | Nodes expected to differ (current time, counters, serial numbers) |
+| `--exclude-namespace URI` (repeatable) | Leave that namespace out of the comparison on **both** sides; the result names the excluded namespaces and counts the nodes it did not compare |
 | `--float-tolerance X` | Absolute tolerance for compared numbers (default `0` = exact) |
 | `--compare-reference-names` | Also compare the reference graph (type names, sources, targets) |
 | `--no-browse-path-match` | Match only by NodeId; disable the browse-path fallback for renumbered nodes |
@@ -621,9 +666,23 @@ Rules that make the result trustworthy:
   namespace tables compare correctly. A NodeId printed in the report is the one *that session* used.
 * **Browse-path fallback.** When a NodeId changed but its position did not, the nodes are matched by qualified
   browse path — only when that path is unambiguous on both sides.
-* **Partial snapshots are flagged, not hidden.** Cancelled downloads, hit limits, inaccessible nodes and a
-  different authentication mode produce warnings; nodes that could be browsed on one side only are *not
-  comparable*, never “equal”.
+* **Partial snapshots are flagged, not hidden.** Cancelled downloads, hit limits, a namespace filter on the
+  download, inaccessible nodes and a different authentication mode produce warnings; nodes that could be
+  browsed on one side only are *not comparable*, never “equal”.
+* **The namespace scope is part of the verdict.** `--exclude-namespace` (and the Compare tab's *Namespace
+  scope*) leaves whole namespaces out of both sides before matching; the summary names them and counts the
+  nodes that were not compared, so “no difference found” always states which namespaces it covers. This is how
+  the standard namespace is kept out of a comparison — `--namespace` (the *download* filter) always keeps
+  namespace 0 and cannot narrow a saved file.
+* **The start NodeIds are part of the verdict too.** `--node` applies to the sides that are downloaded; a file
+  side keeps the roots it was exported with. The summary and both reports name each side's start NodeIds
+  (`download_roots` in the document, format version 4) and warn when they differ, because a subtree only one
+  side reached is a scope difference — `i=84` (Types) against `i=85` (Objects) on the *same* device produces
+  hundreds of *extra on the candidate* rows without a single device difference.
+* **“No dimensions” is not an unknown.** A non-array Variable has no `ArrayDimensions`: a device answers
+  `BadAttributeIdInvalid`, a JSON export records `null` and a NodeSet2 file omits the attribute. The comparison
+  treats those three as the same statement, so a scalar never becomes a *not comparable* row; real dimensions
+  (`[0]`, `[3,4]`) are compared exactly.
 * **Values are a point-in-time read** and are compared only for the nodes you name — a serial number or a counter
   is not a difference in functionality.
 
@@ -964,7 +1023,10 @@ The implemented scope is complete; the following are **not** claimed:
   connection, no inaccessible-node list and **no device attributes** — the `device` tolerance therefore reports
   "not compared" instead of claiming equality. Attributes the UANodeSet schema gives a default are read as that
   default when absent (`ValueRank` -1, `AccessLevel`/`UserAccessLevel` = `CurrentRead`), because both the schema
-  and asyncua's writer omit the default value; a file can consequently not express "no access at all". Values are
+  and asyncua's writer omit the default value; a file can consequently not express "no access at all".
+  `ArrayDimensions` is the exception: an absent attribute stays *not stated* instead of being read as an empty
+  list, and the comparison treats "not stated" and an empty list as the same fact, so a scalar variable on a
+  device that refuses the attribute does not turn into a *not comparable* row. Values are
   decoded for the built-in scalar types and their 1-D arrays (in the same JSON-safe shapes a live read uses);
   structures, `ExtensionObject` bodies and `StatusCodes` are not decoded, so those nodes have no value and the
   file's `limitations` say how many. The file is parsed as XML without schema validation, and a document with a

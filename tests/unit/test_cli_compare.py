@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -47,9 +48,11 @@ def _node(node_id: str, name: str, **fields) -> NodeRecord:
     )
 
 
-def _snapshot(endpoint: str, nodes: list[NodeRecord]) -> AddressSpace:
+def _snapshot(endpoint: str, nodes: list[NodeRecord], *, roots: list[str] | None = None) -> AddressSpace:
     return AddressSpace(
         endpoint_url=endpoint,
+        roots=list(roots or []),
+        download_roots=list(roots or []),
         nodes={record.node_id: record for record in nodes},
         namespaces=[NamespaceEntry(0, NS0), NamespaceEntry(1, PLANT)],
     )
@@ -245,6 +248,14 @@ def test_compare_all_values_maps_to_the_shared_config() -> None:
     assert config.compare_value_payload is True
 
 
+def test_excluded_namespaces_map_to_the_shared_config() -> None:
+    config = cli_compare.comparison_config_from_args(
+        _args("--exclude-namespace", NS0, "--exclude-namespace", PLANT)
+    )
+
+    assert config.excluded_namespace_uris == frozenset({NS0, PLANT})
+
+
 def test_compare_all_values_implies_reading_values(fake_services) -> None:
     nodes = [_node("ns=1;s=Temperature", "Temperature")]
     fake_services(_snapshot(REFERENCE, nodes), _snapshot(CANDIDATE, nodes))
@@ -328,6 +339,23 @@ def test_a_saved_document_can_be_the_reference_of_a_live_candidate(fake_services
     assert idle.settings is None  # the document side never connected
     assert live.settings.endpoint_url == CANDIDATE
     assert live.roots == ["i=85"]
+
+
+def test_a_scope_warning_is_not_a_difference_but_is_reported(fake_services, tmp_path) -> None:
+    nodes = [_node("ns=1;s=Temperature", "Temperature")]
+    fake_services(
+        _snapshot(REFERENCE, nodes, roots=["i=85"]),
+        _snapshot(CANDIDATE, nodes, roots=["i=84"]),
+    )
+    json_path = tmp_path / "scope.json"
+
+    code = asyncio.run(cli_compare.run_compare(_args("--quiet", "--json", str(json_path))))
+
+    assert code == cli_compare.EXIT_OK, "a scope warning is not a difference"
+    document = json.loads(json_path.read_text(encoding="utf-8"))
+    assert document["reference"]["download_roots"] == ["i=85"]
+    assert document["candidate"]["download_roots"] == ["i=84"]
+    assert any("different start NodeIds" in warning for warning in document["warnings"])
 
 
 def test_saved_documents_with_differences_exit_three(tmp_path, monkeypatch) -> None:

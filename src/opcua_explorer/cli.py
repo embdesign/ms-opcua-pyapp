@@ -1,10 +1,11 @@
 """Headless address-space export: the ``opcua-export`` command.
 
-The GUI is not required to produce a NodeSet2 file. This module drives exactly the
-same objects the *Export* tab uses — :class:`OpcUaService` (connect, discovery,
-download) and :func:`opcua_explorer.opcua.nodeset2.export_nodeset2` — so the CLI
-and the GUI cannot drift apart: one dependency collector, one writer, one
-validator, one summary text.
+The GUI is not required to produce NodeSet2, JSON or CSV files. This module drives
+exactly the same objects the *Export* tab uses — :class:`OpcUaService` (connect,
+discovery, download), the shared JSON/CSV writers and
+:func:`opcua_explorer.opcua.nodeset2.export_nodeset2` — so the CLI and the GUI
+cannot drift apart: one snapshot, one dependency collector, one writer per format,
+one validator and one summary text.
 
 Why a separate entry point instead of a flag on ``opcua-explorer``:
 the GUI entry point owns a ``QApplication``; a headless export must not need a Qt
@@ -46,6 +47,7 @@ from . import __version__
 from .config import NONE_POLICY_URI, ConnectionSettings, TrustStore, normalize_fingerprint
 from .defaults import DEFAULT_BATCH_SIZE, DEFAULT_CONCURRENCY, DEFAULT_MAX_DEPENDENCIES, DEFAULT_MAX_NODES
 from .errors import OpcUaExplorerError
+from .exporters import export_csv, export_json
 from .models import TraversalConfig, TraversalProgress
 from .opcua.certificate_chain import certificate_der_from_bytes, certificate_pem, inspect_certificate_chain, load_crl
 from .opcua.client_service import OpcUaService
@@ -214,6 +216,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--manifest",
         help="optional JSON file with the export result (counts, namespaces, missing dependencies, validation)",
     )
+    target.add_argument(
+        "--json",
+        metavar="FILE",
+        help="also write the downloaded address-space snapshot as versioned JSON",
+    )
+    target.add_argument(
+        "--csv",
+        metavar="FILE",
+        help="also write the downloaded address-space snapshot as a flat CSV inventory",
+    )
 
     scope = parser.add_argument_group("export scope")
     scope.add_argument(
@@ -243,6 +255,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--values",
         action="store_true",
         help="also read variable values (off by default; makes the file larger and reads live process data)",
+    )
+    scope.add_argument(
+        "--no-descriptions",
+        action="store_true",
+        help="do not read node descriptions (included by default)",
     )
     scope.add_argument(
         "--device-attributes",
@@ -352,6 +369,7 @@ def traversal_config_from_args(args: argparse.Namespace) -> TraversalConfig:
         batch_size=int(args.batch_size),
         namespace_filter=frozenset(args.namespace) if args.namespace else None,
         include_values=bool(args.values),
+        include_description=not bool(getattr(args, "no_descriptions", False)),
         include_device_attributes=bool(getattr(args, "device_attributes", False)),
     ).normalised()
 
@@ -597,6 +615,16 @@ async def run_export(args: argparse.Namespace) -> int:
         snapshot = await service.download(roots, traversal, progress=progress)
         if snapshot.limits_hit:
             progress.note(f"Download stopped by limits: {', '.join(snapshot.limits_hit)}")
+
+        if args.json:
+            json_result = await asyncio.to_thread(export_json, snapshot, Path(args.json))
+            progress.note(
+                f"JSON snapshot: {json_result.path} "
+                f"({json_result.nodes} node(s), {json_result.references} reference(s))"
+            )
+        if args.csv:
+            csv_result = await asyncio.to_thread(export_csv, snapshot, Path(args.csv))
+            progress.note(f"CSV snapshot:  {csv_result.path} ({csv_result.rows} row(s))")
 
         result = await service.export_nodeset2(target, snapshot, nodeset_config, progress=progress)
     finally:

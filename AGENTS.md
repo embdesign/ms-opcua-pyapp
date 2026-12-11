@@ -132,12 +132,18 @@ uv run python scripts/generate_example_comparison.py   # examples/sample-compari
 - The shared **Compare** tab (`gui/tabs/compare_tab.py`) owns no client and no subscription: it downloads
   through the two selected sessions' `OpcUaService` and calls `compare_address_spaces()`. Keep it read-only and
   do not add a second comparison implementation — GUI and `opcua-compare` share the config, the comparison and
-  the report writers.
+  the report writers. The comparison is only like-for-like when both sides were downloaded from the same start
+  NodeIds: `ComparisonResult.reference_roots` / `candidate_roots` (document keys `reference.download_roots` /
+  `candidate.download_roots`, comparison format **version 4**) record them and `roots_differ` raises a warning.
+  Never let a scope mismatch read as a device difference, and never report `ArrayDimensions` as a one-sided
+  unknown when the only fact is "a non-array node has no dimensions" (`compare._attribute_differs`).
 - Saved comparison sides go through **one** dispatcher, `exporters/__init__.py::load_snapshot_file()`
   (`.json` → `json_loader`, `.xml` → `nodeset2_loader`, anything else refused). `exporters/nodeset2_loader.py` is
   the only NodeSet2 *reader* (Qt- and asyncua-free, `xml.etree` only, DOCTYPE refused); NodeSet2 *export* stays in
   `opcua/nodeset2.py` because it needs a session. A file side is a model: never populate `device_attributes`, never
-  invent timestamps or an endpoint, and keep the UANodeSet schema defaults explicit (`VARIABLE_SCHEMA_DEFAULTS`).
+  invent timestamps or an endpoint, and keep the UANodeSet schema defaults explicit (`VARIABLE_SCHEMA_DEFAULTS`);
+  an absent `ArrayDimensions` is *not* a schema default — it stays `None` ("not stated"), because a non-array
+  Variable has none.
 - Shared value/name conversions live in `opcua/ua_names.py`; do not add another local copy of
   `node_class_name` / `status_name` / `variant_type_name`.
 - Snapshots stay two-tiered: `NodeRecord` models the data model, and

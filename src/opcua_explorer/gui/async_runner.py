@@ -11,6 +11,7 @@ never touch an asyncio object from the GUI thread.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import logging
 import threading
@@ -41,6 +42,30 @@ class TaskHandle:
     def progress_callback(self) -> Callable[[Any], None]:
         """Thread-safe progress reporter to pass into service coroutines."""
         return self._runner.progress_callback(self.key)
+
+
+async def await_with_time_limit(
+    awaitable: Awaitable[Any],
+    limit: float,
+    *,
+    on_timeout: Callable[[], BaseException],
+) -> Any:
+    """Await ``awaitable``, giving up after ``limit`` seconds.
+
+    ``asyncio.wait`` is used rather than ``wait_for`` on purpose: a timeout raised
+    *inside* the awaitable (an OPC UA request timeout) has to stay distinguishable
+    from the caller's budget, so only a coroutine that is still running when the
+    budget expires counts as a time-limit breach. The caller supplies the exception
+    to raise, because what a breach means belongs to the feature, not to the bridge.
+    """
+    task: asyncio.Task[Any] = asyncio.ensure_future(awaitable)
+    done, _pending = await asyncio.wait({task}, timeout=float(limit))
+    if not done:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+        raise on_timeout()
+    return task.result()
 
 
 class AsyncRunner(QObject):

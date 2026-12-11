@@ -77,6 +77,7 @@ def _snapshot(
     return AddressSpace(
         endpoint_url=endpoint,
         roots=list(roots or []),
+        download_roots=list(roots or []),
         nodes={record.node_id: record for record in nodes},
         references=list(references or []),
         namespaces=list(namespaces or _namespaces(NS0, PLANT)),
@@ -315,6 +316,47 @@ def test_attribute_unavailable_on_both_sides_is_not_a_difference() -> None:
     assert result.is_equal, result.summary_text()
 
 
+def test_missing_array_dimensions_equal_an_empty_dimension_list() -> None:
+    """A scalar has no dimensions: ``null``, an absent attribute and ``[]`` agree."""
+    reference = _snapshot("nodeset2:model.xml", [_node("ns=1;i=7", array_dimensions=None)])
+    candidate = _snapshot("opc.tcp://new:4840", [_node("ns=1;i=7", array_dimensions=[])])
+
+    result = compare_address_spaces(reference, candidate)
+
+    assert result.is_equal, result.summary_text()
+    assert result.differences == []
+
+
+def test_refused_array_dimensions_on_one_side_are_not_an_unknown() -> None:
+    """A device that answers BadAttributeIdInvalid must not be 'not comparable'."""
+    reference = _snapshot(
+        "opc.tcp://old:4840",
+        [
+            _node(
+                "ns=1;i=7",
+                array_dimensions=None,
+                unavailable={"ArrayDimensions": "BadAttributeIdInvalid"},
+            )
+        ],
+    )
+    candidate = _snapshot("nodeset2:model.xml", [_node("ns=1;i=7", array_dimensions=None)])
+
+    result = compare_address_spaces(reference, candidate)
+
+    assert result.not_comparable == []
+    assert result.is_equal, result.summary_text()
+
+
+def test_real_array_dimensions_are_still_compared() -> None:
+    reference = _snapshot("opc.tcp://old:4840", [_node("ns=1;i=7", value_rank=1, array_dimensions=[3])])
+    candidate = _snapshot("nodeset2:model.xml", [_node("ns=1;i=7", value_rank=1, array_dimensions=[4])])
+
+    result = compare_address_spaces(reference, candidate)
+
+    assert [item.kind for item in result.changed] == [KIND_CHANGED]
+    assert [item.attribute for item in result.changed[0].attributes] == ["ArrayDimensions"]
+
+
 # -- values ----------------------------------------------------------------
 
 
@@ -522,6 +564,152 @@ def test_namespace_only_on_one_side_is_reported() -> None:
         {"uri": PLANT, "reference_index": 1, "candidate_index": None}
     ]
     assert any("namespace URI" in warning for warning in result.warnings)
+
+
+def test_excluded_namespace_keeps_its_nodes_out_of_both_sides() -> None:
+    standard = _node(
+        "i=2253",
+        "Server",
+        namespace_uri=NS0,
+        browse_index=0,
+        node_class="Object",
+        data_type=None,
+        type_definition="i=58",
+    )
+    reference = _snapshot("opc.tcp://old:4840", [*_base_nodes(), standard])
+    candidate = _snapshot("opc.tcp://new:4840", _base_nodes())
+
+    result = compare_address_spaces(
+        reference, candidate, ComparisonConfig(excluded_namespace_uris=frozenset({NS0}))
+    )
+
+    assert result.is_equal, result.summary_text()
+    assert result.excluded_namespace_uris == [NS0]
+    assert result.reference_nodes_excluded == 1
+    assert result.candidate_nodes_excluded == 0
+    assert result.matched == 3
+    assert "Scope:" in result.summary_text()
+    assert any("scope excludes" in warning for warning in result.warnings)
+
+
+def test_excluded_namespace_is_not_a_namespace_declaration_difference() -> None:
+    reference = _snapshot(
+        "opc.tcp://old:4840",
+        _base_nodes(),
+        namespaces=_namespaces(NS0, PLANT, "urn:example:extra"),
+    )
+    candidate = _snapshot("opc.tcp://new:4840", _base_nodes())
+
+    without_scope = compare_address_spaces(reference, candidate)
+    with_scope = compare_address_spaces(
+        reference, candidate, ComparisonConfig(excluded_namespace_uris=frozenset({"urn:example:extra"}))
+    )
+
+    assert [entry["uri"] for entry in without_scope.namespace_differences] == ["urn:example:extra"]
+    assert with_scope.namespace_differences == []
+    assert with_scope.is_equal
+
+
+def test_the_scope_does_not_hide_a_difference_in_a_compared_namespace() -> None:
+    changed = [
+        _node("ns=1;i=5", "Plant", node_class="Object", data_type=None, type_definition="i=58"),
+        _node("ns=1;i=7", "Temperature", node_class="Object", data_type=None),
+        _node("ns=1;i=8", "Pressure"),
+    ]
+
+    result = compare_address_spaces(
+        _snapshot("opc.tcp://old:4840", _base_nodes()),
+        _snapshot("opc.tcp://new:4840", changed),
+        ComparisonConfig(excluded_namespace_uris=frozenset({NS0})),
+    )
+
+    assert [item.kind for item in result.changed] == [KIND_CHANGED]
+    assert result.changed[0].key == f"{PLANT}|i=7"
+
+
+def test_the_summary_document_records_the_namespace_scope() -> None:
+    standard = _node(
+        "i=2253",
+        "Server",
+        namespace_uri=NS0,
+        browse_index=0,
+        node_class="Object",
+        data_type=None,
+        type_definition="i=58",
+    )
+
+    result = compare_address_spaces(
+        _snapshot("opc.tcp://old:4840", [*_base_nodes(), standard]),
+        _snapshot("opc.tcp://new:4840", _base_nodes()),
+        ComparisonConfig(excluded_namespace_uris=frozenset({NS0})),
+    )
+    document = result.to_dict()
+
+    assert document["namespace_scope"] == {
+        "excluded_uris": [NS0],
+        "reference_nodes_excluded": 1,
+        "candidate_nodes_excluded": 0,
+    }
+    assert document["config"]["excluded_namespace_uris"] == [NS0]
+
+
+def test_the_summary_document_records_the_start_node_ids() -> None:
+    reference = _snapshot("opc.tcp://old:4840", _base_nodes(), roots=["i=85", "i=84"])
+    candidate = _snapshot("opc.tcp://new:4840", _base_nodes(), roots=["i=85"])
+
+    result = compare_address_spaces(reference, candidate)
+    document = result.to_dict()
+
+    assert document["reference"]["download_roots"] == ["i=85", "i=84"]
+    assert document["candidate"]["download_roots"] == ["i=85"]
+    assert result.roots_differ
+    assert "Start NodeIds:    reference i=85, i=84; candidate i=85" in result.summary_text()
+
+
+def test_different_start_node_ids_are_reported_as_a_scope_difference() -> None:
+    reference = _snapshot("opc.tcp://old:4840", _base_nodes(), roots=["i=85"])
+    candidate = _snapshot("opc.tcp://new:4840", _base_nodes(), roots=["i=84"])
+
+    result = compare_address_spaces(reference, candidate)
+
+    assert result.is_equal, "the nodes themselves are identical"
+    assert result.roots_differ
+    assert any("different start NodeIds" in warning for warning in result.warnings)
+    assert any("not a device difference" in warning for warning in result.warnings)
+    assert "different start NodeIds" in result.summary_text()
+
+
+def test_a_side_without_recorded_start_node_ids_is_not_a_mismatch() -> None:
+    reference = _snapshot("nodeset2:model.xml", _base_nodes())
+    candidate = _snapshot("opc.tcp://new:4840", _base_nodes(), roots=["i=85"])
+
+    result = compare_address_spaces(reference, candidate)
+
+    assert not result.roots_differ
+    assert not any("different start NodeIds" in warning for warning in result.warnings)
+    assert "reference not recorded" in result.summary_text()
+
+
+def test_the_same_start_node_ids_in_another_order_are_not_a_mismatch() -> None:
+    reference = _snapshot("opc.tcp://old:4840", _base_nodes(), roots=["i=85", "i=84"])
+    candidate = _snapshot("opc.tcp://new:4840", _base_nodes(), roots=["i=84", "i=85"])
+
+    result = compare_address_spaces(reference, candidate)
+
+    assert not result.roots_differ
+    assert not any("different start NodeIds" in warning for warning in result.warnings)
+
+
+def test_a_namespace_filtered_download_is_flagged_as_partial() -> None:
+    nodes = _base_nodes()
+    reference = _snapshot("opc.tcp://old:4840", nodes)
+    reference.config = TraversalConfig(namespace_filter=frozenset({1})).normalised()
+    candidate = _snapshot("opc.tcp://new:4840", nodes)
+
+    result = compare_address_spaces(reference, candidate)
+
+    assert any("namespace filter" in warning for warning in result.warnings)
+    assert PLANT in " ".join(result.warnings)
 
 
 def test_reference_differences_when_enabled() -> None:

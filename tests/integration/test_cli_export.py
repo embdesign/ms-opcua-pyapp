@@ -12,6 +12,7 @@ behaves as a real command and it keeps the server responsive.
 from __future__ import annotations
 
 import asyncio
+import csv
 import io
 import json
 import re
@@ -131,6 +132,37 @@ async def test_cli_writes_a_manifest_with_counts_and_validation(tmp_path, demo_m
     assert document["validation"]["well_formed"] is True
     assert document["validation"]["structural_errors"] == []
     assert "password" not in json.dumps(document).lower()
+
+
+async def test_cli_writes_json_and_csv_snapshots_with_the_same_content(tmp_path, demo_model) -> None:
+    target = tmp_path / "objects.NodeSet2.xml"
+    json_target = tmp_path / "snapshots" / "objects.json"
+    csv_target = tmp_path / "snapshots" / "objects.csv"
+
+    code = await _run(
+        tmp_path,
+        demo_model,
+        "--node",
+        "ns=2;s=Line1",
+        "--output",
+        str(target),
+        "--json",
+        str(json_target),
+        "--csv",
+        str(csv_target),
+        "--no-descriptions",
+    )
+
+    assert code == cli.EXIT_OK
+    document = json.loads(json_target.read_text(encoding="utf-8"))
+    assert document["format"] == "opcua-address-space-snapshot"
+    assert document["format_version"] == 3
+    assert document["source"]["traversal"]["include_description"] is False
+    assert "ns=2;s=Line1" in document["nodes"]
+    with csv_target.open(encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert {row["node_id"] for row in rows} == set(document["nodes"])
+    assert target.is_file()
 
 
 async def test_cli_reports_a_custom_data_type_it_cannot_describe(tmp_path, demo_model) -> None:

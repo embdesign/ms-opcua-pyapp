@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 from opcua_explorer.models import (
+    AddressSpace,
     ConnectionInfo,
     DiscoveryResult,
     EndpointInfo,
     MethodCallTarget,
     NamespaceEntry,
+    NodeRecord,
     TestConfig,
     WriteTarget,
 )
 from opcua_explorer.operator_text import (
+    DOWNLOAD_SESSION_LOSS_HINT,
     EQUIPMENT_WARNING,
     condition_action_confirmation,
     condition_action_result_text,
     condition_refresh_text,
     connection_diagnostics_text,
+    download_status_text,
     guarded_operation_confirmation,
     method_call_confirmation,
     write_value_confirmation,
@@ -232,3 +236,72 @@ def test_method_call_confirmation_without_arguments() -> None:
 
     assert "Arguments (0): no arguments" in text
     assert "Executable: Good" in text
+
+
+def _snapshot(**fields) -> AddressSpace:
+    values = {
+        "endpoint_url": "opc.tcp://device:4840",
+        "nodes": {
+            "ns=2;s=Plant": NodeRecord(node_id="ns=2;s=Plant", node_class="Object"),
+            "ns=2;s=Temperature": NodeRecord(node_id="ns=2;s=Temperature", node_class="Variable"),
+        },
+    }
+    values.update(fields)
+    return AddressSpace(**values)
+
+
+def test_download_status_text_reports_a_finished_download() -> None:
+    text = download_status_text(_snapshot())
+
+    assert text == "Download complete: 2 node(s) and 0 reference(s)."
+    assert DOWNLOAD_SESSION_LOSS_HINT not in text
+
+
+def test_download_status_text_reports_a_cancelled_download_as_partial() -> None:
+    snapshot = _snapshot()
+    snapshot.cancelled = True
+
+    text = download_status_text(snapshot)
+
+    assert "Download cancelled before it finished" in text
+    assert "2 node(s)" in text
+    assert "partial snapshot" in text
+
+
+def test_download_status_text_never_calls_an_errored_download_complete() -> None:
+    snapshot = _snapshot()
+    snapshot.errors.append("ConnectionError: client is disconnected")
+    snapshot.inaccessible["ns=2;s=Denied"] = "BadCommunicationError (client is disconnected)"
+
+    text = download_status_text(snapshot)
+
+    assert "Download incomplete" in text
+    assert "client is disconnected" in text
+    assert "2 node(s) and 0 reference(s) were collected" in text
+    assert "1 node(s) could not be browsed" in text
+    assert "partial snapshot" in text
+    assert DOWNLOAD_SESSION_LOSS_HINT in text
+    assert "Nodes per Browse request" in text
+
+
+def test_download_status_text_only_offers_the_session_hint_for_transport_failures() -> None:
+    snapshot = _snapshot()
+    snapshot.errors.append("ValueError: unexpected attribute value")
+
+    text = download_status_text(snapshot)
+
+    assert "Download incomplete" in text
+    assert "ValueError" in text
+    assert DOWNLOAD_SESSION_LOSS_HINT not in text
+
+
+def test_download_status_text_names_the_limit_that_stopped_the_download() -> None:
+    snapshot = _snapshot()
+    snapshot.limits_hit = ["max_nodes", "max_depth"]
+
+    text = download_status_text(snapshot)
+
+    assert "Download stopped at its limit(s) (max_nodes, max_depth)" in text
+    assert "2 node(s)" in text
+    assert "partial snapshot" in text
+    assert DOWNLOAD_SESSION_LOSS_HINT not in text

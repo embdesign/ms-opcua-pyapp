@@ -8,6 +8,105 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-11
+
+### Added
+
+- **The Compare tab's namespace scope is picked from a checkbox list.** *Namespace scope → exclude these
+  namespace URIs…* now has a **Choose…** button that opens `NamespaceScopeDialog`: one checkable row per
+  namespace the selected sessions report (`[3] SitopProvider`) — and per namespace of a saved side, whose table
+  is read in the background when the file is selected (`load_snapshot_file`, cached per path) — with *Check
+  all*/*Check none* and a summary line. The answer is always **URIs**: a `[n]` index is session-local and a
+  NodeSet2 file renumbers its namespaces, so excluding an index would hit the wrong nodes or none. A URI that
+  no side reports keeps its own row, unchecking everything returns the mode to *all namespaces*, cancelling
+  changes nothing, and *Choose…* waits (and says so) while a saved side's table is still being read instead of
+  showing an incomplete list.
+- **The comparison states each side's start NodeIds and warns when they differ.** `ComparisonResult` carries
+  `reference_roots` / `candidate_roots`, taken from the new `AddressSpace.download_roots` — the scope a side was
+  *requested* from, kept apart from the structural `roots` that a model file derives — so a saved JSON export and
+  a live download are both covered. The document gains `download_roots` in its `reference`/`candidate` blocks
+  (**version 4**), and `summary_text()`, the HTML report and the Compare tab headline name them. Comparing a
+  live download from the default `i=85` (Objects) with a snapshot exported from `i=84` (Types) used to look like
+  hundreds of node differences on one device; it now carries a warning that says a subtree only one side reached
+  is a scope difference, not a device difference.
+- **“No dimensions” is no longer reported as an unknown.** A non-array Variable has no `ArrayDimensions`: a
+  device answers `BadAttributeIdInvalid`, a JSON export records `null` and a NodeSet2 file omits the attribute.
+  `compare._attribute_differs()` treats those three as the same statement, so a NodeSet2 model compared with its
+  device no longer produces one *not comparable* row per scalar variable (1007 rows on the lab device), while
+  real dimensions are still compared exactly. `nodeset2_loader` documents that an absent `ArrayDimensions` stays
+  *not stated* rather than being read as an empty list.
+- **Namespace scope for the comparison.** `ComparisonConfig.excluded_namespace_uris` (Compare tab *Namespace
+  scope*, `opcua-compare --exclude-namespace`) leaves whole namespaces out of **both** sides before matching, so
+  a namespace's nodes can be neither *missing* nor *extra*. This is the only way to leave namespace 0 out: the
+  download's `namespace_filter` always keeps it, and a saved file is never downloaded. The result always names
+  the excluded URIs and counts the nodes that were not compared (`namespace_scope` in the document, since
+  version 3), so “no difference found” states which namespaces it covers. It also makes a saved NodeSet2 model
+  and a full JSON snapshot comparable: a NodeSet2 file never carries the namespace‑0 instances.
+- **Download pacing in the Compare tab.** *Concurrent Browse requests*, *Nodes per Browse request* and a
+  wall-clock *Time limit per download* are operator controls instead of fixed defaults. Lowering the first two is
+  what makes a throttling device comparable: it answers `BadTooManyOperations`/`BadServerTooBusy` or times out,
+  and one failed Browse marks every node of its batch as *not comparable*, which then looks like a difference in
+  the model. The time limit applies to each side separately and is off by default; a side that exceeds it is
+  discarded (`DownloadTimeLimitExceeded`, naming the side) and no comparison is produced, because a truncated
+  side would report its unvisited nodes as differences.
+- **Headless JSON and CSV snapshots.** `opcua-export --json FILE --csv FILE` writes the same downloaded
+  address-space snapshot through the GUI's shared writers, alongside its NodeSet2 XML output. The new
+  `--no-descriptions` switch provides the same content control as the Export page.
+
+### Changed
+
+- **The Compare page scrolls instead of squeezing its controls.** With the options row open and several warnings
+  visible, a window around 1100×700 made Qt compress the grid *below* its minimum, so labels and spin boxes
+  overlapped. The whole page now sits in a `QScrollArea` (the pattern the Write and Export pages already use);
+  the action buttons and the status line stay outside it, the result splitter keeps a 280 px floor, and opening
+  *Download & options* scrolls the row into view. Regression test:
+  `test_gui_compare.py::test_the_settings_scroll_instead_of_squeezing_the_option_grid`.
+- **The Compare tab leaves the working area to the result.** *Tolerance* and *Namespace scope* stay visible
+  because they define what “equal” means; the start NodeIds, node budget, download pacing and the advanced
+  comparison settings moved behind a **Download & options** toggle that names every value not at its default
+  (`Download & options (concurrency 1, batch 10) ▸`), so a collapsed row can never shape a request silently.
+  The namespace-URI field only appears for *exclude these namespace URIs…*; the option grid keeps its natural
+  height with roomier row spacing (a short window shrinks the scrolling result table instead of squeezing the
+  rows into each other), and the difference table shares its spare width between the path and attribute
+  columns, so resizing the window no longer squeezes a column to nothing.
+
+### Fixed
+
+- **A second saved document can be chosen in the Compare tab.** The file dialog was opened from
+  `currentIndexChanged`, which Qt does not emit when the entry that is already selected is chosen again — the
+  operator had to switch a side to another source and back. The dialog now follows `activated`, so choosing
+  *Saved JSON or NodeSet2 file…* again replaces the document; cancelling keeps the side that is in effect, and
+  switching a side back to a session clears the document name from the entry.
+- **A namespace-filtered download is reported as partial.** The comparison warned about cancelled downloads,
+  hit budgets and inaccessible nodes, but a snapshot downloaded with a namespace filter was silently treated as
+  a complete baseline — its missing namespaces then looked like differences in the other side. The recorded
+  `TraversalConfig.namespace_filter` now produces a warning naming the selected namespaces.
+- **NodeSet2 export tolerates a refused attribute.** Devices that answer `BadAttributeIdInvalid` for a standard
+  attribute the XML exporter reads (`EventNotifier`, `IsAbstract`, `AccessLevel`, `UserAccessLevel`,
+  `Historizing`, `Executable`, `UserExecutable`) no longer abort the whole export: the attribute is written with
+  the UANodeSet schema default. A `Variable` that does not expose `DataType` — asyncua reads it through
+  `read_data_type()`, so a non-conformant server aborts the export there too — is written with the `DataType`
+  recorded during the download, or `BaseDataType` (i=24) when the server never exposed it. Every substitution is
+  listed in the export limitations; attributes without any substitute still fail with the node and attribute
+  named.
+- **NodeSet2 export reports progress and can be cancelled.** The tree is now built node by node, so the status
+  line advances through `Wrote 250/3242 node(s)` instead of showing one line for the whole run, and the Export
+  page's *Cancel* button cancels the running export (it previously cancelled only the download while looking
+  enabled during an export).
+- **Honest download status on the Export page.** An interrupted download is now reported as *incomplete* —
+  naming the recorded error, the nodes/references that were collected and the nodes that could not be
+  browsed — instead of "Download complete.". A lost session also names the batch/reference bounds that avoid
+  devices which close the connection on large Browse responses. The live counters are cleared when a new
+  download starts and show the final totals when it ends.
+- **GUI export dispatch.** Address-space JSON/CSV, functional-test JSON/HTML and comparison JSON/HTML exports
+  now run their blocking writers through the asynchronous file-call API instead of trying to await their result
+  objects. End-to-end tests now click each export path and verify the written document.
+- **An empty NodeSet2 selection says why.** When no node outside namespace 0 was selected, the message now names
+  the snapshot size, how many nodes lay outside namespace 0, and whether the download was cancelled, stopped at a
+  limit or did not finish — instead of only reporting the refusal.
+- **Export format documentation.** The JSON snapshot schema is documented as version 3 (versions 1 and 2 remain
+  readable), and the headless JSON/CSV options are described explicitly.
+
 ## [0.1.3] - 2026-11-30
 
 ### Added

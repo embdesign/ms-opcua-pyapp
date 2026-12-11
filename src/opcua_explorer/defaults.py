@@ -73,6 +73,12 @@ MAX_CERTIFICATE_VALIDITY_DAYS = 3650
 #: stay complete, only the listed rows stop.
 DEFAULT_MAX_COMPARISON_DIFFERENCES = 2_000
 
+#: Wall-clock limit for one side of a comparison download. ``0`` means "no limit":
+#: a side that did not finish is discarded and never compared, so an unlimited
+#: download is the honest default and the operator sets a budget deliberately.
+DEFAULT_COMPARE_DOWNLOAD_TIMEOUT = 0.0
+MAX_COMPARE_DOWNLOAD_TIMEOUT = 3_600.0
+
 #: Device-file transfer (OPC UA Part 20 ``FileType``). A transfer is a sequence of
 #: method calls, so both the chunk size and the total are bounded before the first
 #: call: a device must not be able to turn one click into an unbounded download,

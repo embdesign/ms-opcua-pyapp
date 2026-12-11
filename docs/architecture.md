@@ -582,10 +582,12 @@ Validation is explicit about what ran: the file is re-parsed (well-formedness), 
 path is given *and* `lxml` is installed (`ValidationResult.status` = `not-validated` / `valid` / `invalid`).
 
 The same pipeline is available without Qt as `opcua-export` (`cli.py`): argument parsing decides the
-`TraversalConfig` and `NodeSet2Config`, `OpcUaService.download()` and `export_nodeset2()` do the work, and the
-CLI only prints `NodeSet2Result.summary_text()` and optionally writes `to_dict()`. Certificate approval is the
-same explicit decision as in the GUI, expressed as an existing trust-store entry, `--trust-server-certificate`
-or a `--server-certificate` file whose SHA-256 must equal the advertised certificate.
+`TraversalConfig` and `NodeSet2Config`, `OpcUaService.download()` collects one snapshot, and the shared
+`export_json()` / `export_csv()` writers optionally persist it before `export_nodeset2()` writes the XML. The
+CLI prints `NodeSet2Result.summary_text()` and optionally writes its `to_dict()` manifest. Certificate approval
+is the same explicit decision as in the GUI, expressed as an existing trust-store entry,
+`--trust-server-certificate` or a `--server-certificate` file whose SHA-256 must equal the advertised
+certificate.
 
 `opcua-compare` (`cli_compare.py`) follows the same rule for a different question: it reuses the connection,
 traversal and certificate-approval helpers of `cli.py`, downloads both snapshots through
@@ -596,16 +598,66 @@ qualified browse path, values are compared only for nodes named in the config, a
 buckets `missing` / `extra` / `changed` / `not comparable`. Partial snapshots (cancelled, limits hit,
 inaccessible nodes, a different identity) produce warnings instead of a false "equal".
 
+The GUI side paces its own two downloads: `CompareTab` exposes the concurrent Browse requests, the nodes per
+request and a wall-clock limit per side instead of pinning the traversal defaults. A device that throttles
+answers `BadTooManyOperations`/`BadServerTooBusy` or times out, and one failed Browse marks its whole batch as
+*not comparable* — which is a transport artefact, not a model difference. A side that exceeds its time limit is
+discarded with `DownloadTimeLimitExceeded` and no comparison is produced: comparing half a snapshot would
+report every unvisited node as a difference.
+
+The comparison itself can be narrowed by namespace URI (`ComparisonConfig.excluded_namespace_uris`, the tab's
+*Namespace scope*, `opcua-compare --exclude-namespace`). Excluded nodes are dropped from both indexes before
+matching, so they can be neither missing nor extra; the result carries `namespace_scope` (document version 3)
+with the URIs and the node count on each side and always warns, because "no difference found" then covers only
+the namespaces that were compared. This is deliberately not `TraversalConfig.namespace_filter`: the traversal
+always keeps namespace 0 (the type system and the folder structure live there) and cannot narrow a saved file.
+A snapshot that *was* downloaded with a namespace filter is named in the warnings as well, so a filtered file
+is never mistaken for a complete baseline.
+
+The **start NodeIds** are the second scope statement. Both live sides are downloaded from the same roots, but a
+saved file keeps the roots it was exported with, so `i=84` (Types) against `i=85` (Objects) on the *same* device
+produces a few hundred *extra on the candidate* rows that describe the download, not the device.
+`AddressSpace.download_roots` keeps that **requested** scope apart from the structural `roots` (the top nodes a
+download started from, or the nodes whose parent is outside a model file); it is set by the traversal and restored
+from a JSON export's `download_roots`, and stays empty for a NodeSet2 model, which states no scope at all. It
+feeds `ComparisonResult.reference_roots` / `candidate_roots`; the document states them as `download_roots` inside
+its `reference`/`candidate` blocks (version 4), `summary_text()`, the HTML report and the tab's headline name
+them, and `ComparisonResult.roots_differ` drives a warning whenever both sides name roots and the sets differ. A
+side without roots (a NodeSet2 model) is not a mismatch: nothing is known about its scope.
+
+`ArrayDimensions` gets the same honesty rule from the other direction: a non-array Variable has no dimensions, a
+device answers `BadAttributeIdInvalid`, a JSON export records `null` and a NodeSet2 file omits the attribute.
+`compare._attribute_differs()` treats those as one statement, so a scalar is never a *not comparable* row while
+real dimensions are still compared exactly — otherwise every scalar variable in a model file would drown the
+result in one-sided unavailability.
+
+The tab follows the same layout rule as a session page: the two settings that define the verdict (*Tolerance*,
+*Namespace scope*) stay visible, everything else sits behind an `OptionsRow` (`Download & options`) whose
+toggle names every value that is not at its default — a collapsed row never shapes a request silently. The page
+itself scrolls when the window is shorter than the stack (sessions, scope, the opened options grid, the verdict,
+the result), the way the Write and Export pages do: Qt compresses rows *below* their minimum when a page as a
+whole does not fit, which clips labels and spin boxes. The action buttons and the status line stay **outside**
+the scroll area (a result is never scrolled out of sight), the result splitter keeps a 280 px floor, and opening
+the options row scrolls it into view (`ensureWidgetVisible`). The
+scope itself is chosen from a checkbox list (`gui/tabs/namespace_scope_dialog.py::NamespaceScopeDialog`, opened
+by *Choose…*) built from the namespaces the selected sessions report — plus, for a saved side, the table
+`load_snapshot_file()` returns in the background when that file is selected (`_read_file_namespaces`, cached per
+path; a URI both sides know is listed with the live session's index). An operator therefore picks
+`[3] SitopProvider` instead of typing the URI; the dialog answers with **URIs**, because the bracketed index is
+session-local and a NodeSet2 file renumbers its namespaces. A URI that no side reports stays in the field and in
+the list, so a hand-typed scope is never lost, and *Choose…* refuses to open while a saved side's table is still
+being read — a list that silently misses a side would let the operator exclude less than they think.
+
 The tolerance ladder is monotonic: `functional` (model attributes) ⊂ `strict` (+ display name and description)
 ⊂ `device` (+ the attributes that are not part of the data model — write masks, `EventNotifier`,
 `Historizing`, `MinimumSamplingInterval`, abstract/symmetric flags, `DataTypeDefinition`, access
 restrictions, role permissions, method executable flags). The device level is why
 `TraversalConfig.include_device_attributes` exists: those attributes are read into
 `NodeRecord.device_attributes` (as text) only when a download asks for them, so an ordinary export stays
-small. `attributes.device_specs_for()` excludes everything `specs_for()` already reads, so every attribute
-is read exactly once; the JSON document keeps the map (`format_version` 2, version 1 still loads) and the
-comparison reports `device_attributes_compared: false` plus a warning when a side was downloaded without it —
-"not looked at" is never reported as equality.
+small. `attributes.device_specs_for()` excludes everything `attributes.specs_for()` already reads, so every attribute
+is read exactly once; the JSON document keeps the map and structured type/method metadata (`format_version` 3,
+versions 1 and 2 still load) and the comparison reports `device_attributes_compared: false` plus a warning when
+a side was downloaded without it — "not looked at" is never reported as equality.
 
 The reference comparison mirrors the same honesty rule: an edge is comparable only when both of its endpoints
 are nodes of that snapshot, and the rest are counted in `reference_edges_not_compared` and named in a warning
@@ -636,7 +688,9 @@ What it reads, and why:
   and both the schema and asyncua's writer leave the default out of the document, so an absent attribute is read
   as that default (`VARIABLE_SCHEMA_DEFAULTS`) rather than as "unknown". A file cannot express "no access at
   all" (asyncua collapses 0 and 1 when writing); the live side still reports it, and the comparison shows it as a
-  difference instead of hiding it.
+  difference instead of hiding it. `ArrayDimensions` is deliberately *not* given a default: an absent attribute
+  stays `None` ("not stated"), because a non-array Variable has no dimensions, and `compare._attribute_differs()`
+  treats "not stated" and an empty list as the same fact.
 * **Values** are decoded for the built-in scalars and their 1-D arrays into the same JSON-safe shapes as
   `opcua/serialize.py` (a `DateTime` becomes `{"$type": "DateTime", "iso": …}`, a `ByteString` carries base64),
   so the same value compares equal on both sides. Structures, `ExtensionObject` bodies and `StatusCode` values are

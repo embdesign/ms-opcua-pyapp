@@ -45,6 +45,7 @@ from ...models import AddressSpace, NamespaceEntry, TraversalConfig, TraversalPr
 from ...opcua.browse import parse_node_id
 from ...opcua.client_service import OpcUaService
 from ...opcua.nodeset2 import NodeSet2Config, NodeSet2Result
+from ...operator_text import download_status_text
 from ...project import ExportState
 from ..async_runner import AsyncRunner, TaskHandle
 from ..selection_marker import SelectionMarker
@@ -269,7 +270,8 @@ class ExportTab(QWidget):
         self.download_btn = QPushButton("Download")
         self.download_btn.setObjectName("primary")
         self.download_btn.clicked.connect(self._on_download)
-        self.cancel_btn = QPushButton("Cancel download")
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setToolTip("Cancel the running download or NodeSet2 export")
         self.cancel_btn.clicked.connect(self._on_cancel)
         self.cancel_btn.setEnabled(False)
         row = QHBoxLayout()
@@ -352,6 +354,7 @@ class ExportTab(QWidget):
         self.download_btn.setEnabled(connected)
         if not connected:
             self._set_busy(False)
+            self._reset_progress()
             self.status_label.setText("Not connected. Open a session on the Connection tab first.")
             self.namespace_list.clear()
 
@@ -508,6 +511,7 @@ class ExportTab(QWidget):
 
         self.error_label.hide()
         self._set_busy(True)
+        self._reset_progress()
         self.status_label.setText("Preparing download…")
         self.summary_view.clear()
         self.coverage_view.clear()
@@ -521,6 +525,10 @@ class ExportTab(QWidget):
             on_error=self._on_download_error,
             on_progress=self._on_progress,
         )
+
+    def _reset_progress(self) -> None:
+        """Drop the previous run's counters so a new download never shows stale numbers."""
+        self.counters_label.clear()
 
     def _on_progress(self, payload: Any) -> None:
         if not isinstance(payload, TraversalProgress):
@@ -537,8 +545,9 @@ class ExportTab(QWidget):
         self._set_busy(False)
         self.progress_bar.setRange(0, 1)
         self.progress_bar.setValue(1)
-        self.status_label.setText(
-            "Download cancelled (partial snapshot)." if snapshot.cancelled else "Download complete."
+        self.status_label.setText(download_status_text(snapshot))
+        self.counters_label.setText(
+            f"nodes {len(snapshot.nodes)} · references {len(snapshot.references)} (final)"
         )
         self.summary_view.setPlainText(snapshot.summary_text())
         self.coverage_view.setPlainText(snapshot.coverage_text() + "\n\n" + _FORMAT_NOTES)
@@ -555,10 +564,24 @@ class ExportTab(QWidget):
         self._show_error(f"Download failed: {message}")
 
     def _on_cancel(self) -> None:
+        """Cancel the running download or NodeSet2 export.
+
+        The runner drops the callbacks of a cancelled task, so the idle UI is
+        restored here instead of waiting for an ``on_done``/``on_error`` call.
+        """
         if self._handle is not None:
-            self.status_label.setText("Cancelling…")
             self._handle.cancel()
             self._handle = None
+            self._set_busy(False)
+            self.status_label.setText(
+                "Download cancelled by the operator; the snapshot is partial."
+            )
+            return
+        if self._export_handle is not None:
+            self._export_handle.cancel()
+            self._export_handle = None
+            self._set_busy(False)
+            self.status_label.setText("NodeSet2 export cancelled; no file was completed.")
 
     # -- export ------------------------------------------------------------
     def _default_path(self, suffix: str) -> Path:
@@ -585,19 +608,12 @@ class ExportTab(QWidget):
         snapshot = self._snapshot
         target = Path(path)
         self.status_label.setText(f"Writing {target.name}…")
+        writer = export_json if kind == "json" else export_csv
 
-        if kind == "json":
-
-            def job() -> Any:
-                return export_json(snapshot, target)
-
-        else:
-
-            def job() -> Any:
-                return export_csv(snapshot, target)
-
-        self._export_handle = self._runner.submit(
-            job,
+        self._export_handle = self._runner.submit_call(
+            writer,
+            snapshot,
+            target,
             on_done=lambda result: self._on_export_done(result, target),
             on_error=lambda message: self._show_error(f"Export failed: {message}"),
         )

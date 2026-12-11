@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,8 +15,17 @@ from opcua_explorer.config import AppSettings, TrustStore
 from opcua_explorer.gui.async_runner import AsyncRunner
 from opcua_explorer.gui.main_window import MainWindow
 from opcua_explorer.opcua.client_service import OpcUaService
+from opcua_explorer.operator_text import DOWNLOAD_SESSION_LOSS_HINT
 
 from .gui_support import connect_window, free_port, start_demo_server, stop_demo_server, wait_for_port
+
+
+def _wait_for_export(qapp, predicate, timeout: float = 20.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not predicate() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.03)
+    qapp.processEvents()
 
 
 def test_connect_browse_and_download_through_the_tabs(qapp, tmp_path) -> None:
@@ -185,7 +196,7 @@ def test_discovery_needs_no_client_certificate_but_connect_does(qapp, tmp_path) 
         stop_demo_server(server)
 
 
-def test_tests_tab_runs_suite_and_enables_reports(qapp, tmp_path) -> None:
+def test_tests_tab_runs_suite_and_enables_reports(qapp, tmp_path, monkeypatch) -> None:
     port = free_port()
     server = start_demo_server(port)
     runner = AsyncRunner()
@@ -223,6 +234,109 @@ def test_tests_tab_runs_suite_and_enables_reports(qapp, tmp_path) -> None:
         details = tab.details_view.toPlainText()
         assert "Endpoint discovery" in details
         assert "StatusCodes" in details or "Data:" in details
+
+        for kind in ("json", "html"):
+            target = tmp_path / f"functional-report.{kind}"
+            monkeypatch.setattr(
+                QFileDialog,
+                "getSaveFileName",
+                staticmethod(lambda *args, _target=target, **kwargs: (str(_target), "")),
+            )
+            tab._export(kind)
+            _wait_for_export(qapp, target.exists)
+            assert target.is_file(), tab.status_label.text()
+            assert "Wrote" in tab.status_label.text()
+        assert json.loads((tmp_path / "functional-report.json").read_text(encoding="utf-8"))[
+            "format"
+        ] == "opcua-functional-test-report"
+        assert "OPC UA functional test report" in (tmp_path / "functional-report.html").read_text(
+            encoding="utf-8"
+        )
+    finally:
+        window.shutdown()
+        runner.run_until_complete(service.shutdown, timeout=8.0)
+        runner.stop()
+        stop_demo_server(server)
+
+
+def test_export_tab_reports_an_incomplete_download_as_incomplete(qapp, tmp_path, monkeypatch) -> None:
+    """A lost session must never be presented as a finished download."""
+    from opcua_explorer.models import AddressSpace, NodeRecord
+
+    runner = AsyncRunner()
+    runner.start()
+    service = OpcUaService(trust_store=TrustStore(tmp_path / "trust.json"))
+    window = MainWindow(runner, service, AppSettings())
+    try:
+        tab = window.export_tab
+        window.show_tab(tab)
+
+        # A new download starts from empty counters, not from the previous run's numbers.
+        tab.counters_label.setText("stale numbers")
+        monkeypatch.setattr(AsyncRunner, "submit", lambda *args, **kwargs: None)
+        tab._on_download()
+        assert tab.counters_label.text() == ""
+
+        snapshot = AddressSpace(
+            endpoint_url="opc.tcp://device:4840",
+            nodes={
+                "ns=2;s=Plant": NodeRecord(node_id="ns=2;s=Plant", node_class="Object"),
+                "ns=2;s=Line1": NodeRecord(node_id="ns=2;s=Line1", node_class="Object"),
+            },
+        )
+        snapshot.errors.append("ConnectionError: client is disconnected")
+        snapshot.inaccessible["ns=2;s=Denied"] = "BadCommunicationError (client is disconnected)"
+
+        tab._on_download_done(snapshot)
+
+        status = tab.status_label.text()
+        assert "Download incomplete" in status
+        assert "client is disconnected" in status
+        assert "2 node(s) and 0 reference(s) were collected" in status
+        assert "1 node(s) could not be browsed" in status
+        assert DOWNLOAD_SESSION_LOSS_HINT in status
+        assert tab.counters_label.text() == "nodes 2 · references 0 (final)"
+        assert "Errors" in tab.summary_view.toPlainText()
+    finally:
+        window.shutdown()
+        runner.run_until_complete(service.shutdown, timeout=8.0)
+        runner.stop()
+
+
+def test_export_tab_writes_json_and_csv_for_a_downloaded_snapshot(qapp, tmp_path, monkeypatch) -> None:
+    port = free_port()
+    server = start_demo_server(port)
+    runner = AsyncRunner()
+    runner.start()
+    service = OpcUaService(trust_store=TrustStore(tmp_path / "trust.json"))
+    window = MainWindow(runner, service, AppSettings())
+    try:
+        connect_window(window, port, qapp)
+        tab = window.export_tab
+        tab.subtree_radio.setChecked(True)
+        tab.subtree_edit.setText("ns=2;s=Line1")
+        tab._on_download()
+        _wait_for_export(qapp, lambda: tab.snapshot is not None, timeout=45.0)
+        assert tab.snapshot is not None, tab.status_label.text()
+
+        for kind in ("json", "csv"):
+            target = tmp_path / f"address-space.{kind}"
+            monkeypatch.setattr(
+                QFileDialog,
+                "getSaveFileName",
+                staticmethod(lambda *args, _target=target, **kwargs: (str(_target), "")),
+            )
+            tab._export(kind)
+            _wait_for_export(qapp, target.exists)
+            assert target.is_file(), tab.status_label.text()
+            assert "Wrote" in tab.status_label.text()
+
+        document = json.loads((tmp_path / "address-space.json").read_text(encoding="utf-8"))
+        assert document["format_version"] == 3
+        assert "ns=2;s=Line1" in document["nodes"]
+        with (tmp_path / "address-space.csv").open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        assert {row["node_id"] for row in rows} == set(document["nodes"])
     finally:
         window.shutdown()
         runner.run_until_complete(service.shutdown, timeout=8.0)

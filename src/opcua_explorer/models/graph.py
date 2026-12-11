@@ -366,7 +366,15 @@ class AddressSpace:
     """A downloaded (possibly partial) address-space snapshot."""
 
     endpoint_url: str
+    #: Top nodes of the graph: what the download started from, or - for a model
+    #: file - the nodes whose parent is outside the file. Browse paths are computed
+    #: from these, so they are structural, not a scope statement.
     roots: list[str] = field(default_factory=list)
+    #: Start NodeIds the snapshot was **requested** from, and only that: set by a
+    #: download and restored from a JSON export's ``download_roots``. Empty when the
+    #: scope is unknown (a NodeSet2 model file states none), which the comparison
+    #: reports as `not recorded` instead of inventing a mismatch.
+    download_roots: list[str] = field(default_factory=list)
     nodes: dict[str, NodeRecord] = field(default_factory=dict)
     references: list[Edge] = field(default_factory=list)
     namespaces: list[NamespaceEntry] = field(default_factory=list)
